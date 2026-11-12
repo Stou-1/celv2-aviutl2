@@ -1,0 +1,15 @@
+#pragma once
+#define IDD_CONFIG 100
+#define IDC_FOLDER 1001
+#define IDC_BROWSE 1002
+#define IDC_QUALITY 1003
+#define IDC_DEVICE 1004
+#define IDC_TUNE 1005
+#define IDC_EXTRA 1006
+#define IDC_SHOWLOG 1007
+#define IDC_MAXEFFORT 1008
+#define IDC_ADVANCED 1009
+#define IDC_AUDIOKBPS 1010
+#define IDD_ADVANCED 101
+#define IDC_TABS 1101
+#define IDC_RESET 1102

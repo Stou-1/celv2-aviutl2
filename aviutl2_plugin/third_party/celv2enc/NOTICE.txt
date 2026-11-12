@@ -1,0 +1,31 @@
+Third-party software in celv2\celv2enc.exe
+==========================================
+
+celv2enc.exe is CelV2 (BSD 3-Clause Clear License, LICENSE at the top of this package), built with
+MSVC and the static C/C++ runtime (/MT), so it needs no Visual C++ runtime DLL. The version is in
+celv2enc.version.txt next to it. It is statically linked with the libraries below; each license
+text is in licenses\, copied from the source tree that was built.
+
+AVM (AV2 reference software, v1.0.0, https://gitlab.com/AOMediaCodec/avm)
+  BSD 3-Clause Clear License and the Alliance for Open Media Patent License 1.0:
+  third_party\avm\LICENSE and third_party\avm\PATENTS.
+  Built with one local build-file change (MSVC compiles avm_dsp/x86/highbd_variance_avx2.c at /O1).
+
+Libraries that AVM's encoder side links (its TFLite-based partition models):
+  TensorFlow Lite (v2.17, from AVM's third_party)  Apache License 2.0   licenses\tensorflow-lite.txt
+  XNNPACK                                           BSD 3-Clause         licenses\XNNPACK.txt
+  ruy                                               Apache License 2.0   licenses\ruy.txt
+  FlatBuffers                                       Apache License 2.0   licenses\flatbuffers.txt
+  Abseil                                            Apache License 2.0   licenses\abseil-cpp.txt
+  gemmlowp (headers)                                Apache License 2.0   licenses\gemmlowp.txt
+  Eigen (headers)                                   MPL 2.0              licenses\eigen-MPL2.txt
+      Source: https://gitlab.com/libeigen/eigen (the copy in AVM's third_party\eigen.tar.gz).
+  cpuinfo                                           BSD 2-Clause         licenses\cpuinfo.txt
+  pthreadpool                                       BSD 2-Clause         licenses\pthreadpool.txt
+  FP16, FXdiv, psimd (headers)                      MIT                  licenses\FP16.txt, FXdiv.txt, psimd.txt
+  FarmHash                                          MIT                  licenses\farmhash.txt
+  Ooura FFT (fft2d)                                 its own notice       licenses\fft2d.txt
+
+Vulkan headers (Khronos, Apache-2.0 OR MIT) are compiled in for the GPU path. No Vulkan DLL is
+shipped: celv2enc loads the system's vulkan-1.dll (installed with the GPU driver) at run time, and
+uses the CPU when there is none.

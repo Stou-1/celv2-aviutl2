@@ -1,0 +1,153 @@
+﻿# AviUtl2 出力プラグイン（CelV2）のビルドと配布 zip 作り。MSVC（VS 18 Community）。
+# 使い方: powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Tools] [-Test] [-Package]
+#   既定        : aviutl2_plugin\bin\ に celv2.auo2（配布用）、celv2_test.auo2（host.exe 用: 環境変数 CELV2_AVIUTL2_INI
+#                 の ini を使う）、tests.exe、host.exe を作る
+#   -Tools      : 同梱する celv2enc.exe と av2_mux.exe を静的 CRT（/MT）で作り直し、aviutl2_plugin\bin\celv2\ に置く
+#                 （AVM も /MT で作り直す。初回は 10 分ほど）。ソースはコピーしてから使い、元の場所には書かない
+#   -Test       : tests.exe を bin\celv2\ の celv2enc / av2_mux で走らせる（-Tools を一度も走らせていなければ、
+#                 オプション名の照合に -Celv2Src の作業ツリーを読むだけ使う。それもなければ SKIP と出す）
+#   -Package    : aviutl2_plugin\dist\CelV2-AviUtl2-<日付>.zip を作る
+param(
+    [switch]$Tools, [switch]$Test, [switch]$Package,
+    [string]$Celv2Src = "$HOME\gav2-chunks",      # celv2enc: この git の HEAD を使う
+    [string]$AvmRoot = "$HOME\avm",              # AVM v1.0.0（git 管理のファイルと作業ツリーの変更）
+    [string]$Av2Tools = "$HOME\av2-tools",       # av2-tools: ffbcb39 + aviutl2_plugin\third_party\av2-tools の 2 つの patch
+    [string]$BuildDir = "$env:TEMP\celv2-aviutl2-build")
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $PSScriptRoot 'aviutl2_plugin'
+$bin = Join-Path $root 'bin'
+$toolsOut = Join-Path $bin 'celv2'
+function Fail($m) { Write-Host "build_aviutl2_plugin: $m"; exit 1 }
+function Run([string]$what) { if ($LASTEXITCODE) { Fail "$what failed ($LASTEXITCODE)" } }
+
+$vs = 'C:\Program Files\Microsoft Visual Studio\18\Community'
+$env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
+cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] } }
+$env:PATH = "$env:LOCALAPPDATA\bin\NASM;$env:ProgramFiles\LLVM\bin;$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;$env:ProgramFiles\Git\usr\bin;$env:ProgramFiles\Git\bin;$env:PATH"
+New-Item -ItemType Directory -Force $BuildDir, $bin, $toolsOut | Out-Null
+
+# An initial-cache file: flags with a trailing backslash (d1trimfile) cannot pass through PowerShell's quoting.
+function InitCache([string]$file, [string]$trim, [string[]]$extra) {
+    $t = ($trim + '\').Replace('\', '\\')
+    $lines = @('set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded CACHE STRING "")',
+        "set(CMAKE_C_FLAGS `"/DWIN32 /D_WINDOWS /utf-8 /d1trimfile:$t`" CACHE STRING `"`")",
+        "set(CMAKE_CXX_FLAGS `"/DWIN32 /D_WINDOWS /GR /EHsc /utf-8 /d1trimfile:$t`" CACHE STRING `"`")") + $extra
+    $lines | Set-Content -Encoding ascii $file
+}
+function Fresh([string]$dir) { if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }; New-Item -ItemType Directory $dir | Out-Null }
+
+if ($Tools) {
+    # 1. AVM as a static library with the static CRT (celv2enc links it; a /MD avm.lib cannot go into a /MT exe).
+    $avmSrc = Join-Path $BuildDir 'avmsrc'; $avmBld = Join-Path $BuildDir 'avm'
+    if (-not (Test-Path "$avmBld\avm.lib")) {
+        Fresh $avmSrc
+        Push-Location $AvmRoot
+        cmd /c "git ls-files -z | tar --null -T - -cf - | tar -xf - -C `"$($avmSrc.Replace('\', '/'))`""; Run 'copy of AVM'
+        Pop-Location
+        # __FILE__ in AVM and in the TFLite dependencies it unpacks into its build folder: no builder's path.
+        $map = ('/clang:-ffile-prefix-map={0}=avm /clang:-ffile-prefix-map={1}=avm /clang:-ffile-prefix-map={2}=avm-build /clang:-ffile-prefix-map={3}=avm-build' -f
+            $avmSrc.Replace('\', '/'), $avmSrc, $avmBld.Replace('\', '/'), $avmBld)
+        cmake -S $avmSrc -B $avmBld -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -Dprotobuf_MSVC_STATIC_RUNTIME=ON `
+            "-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS $map" "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /GR /EHsc $map" `
+            -DENABLE_TESTS=0 -DENABLE_DOCS=0 "-DCMAKE_ASM_NASM_COMPILER=$((Get-Command nasm.exe).Source)"; Run 'AVM configure'
+        cmake --build $avmBld --target avmenc --parallel $env:NUMBER_OF_PROCESSORS; Run 'AVM build'
+    }
+
+    # 2. celv2enc from the HEAD of $Celv2Src, against that AVM.
+    $cSrc = Join-Path $BuildDir 'celv2src'; $cBld = Join-Path $BuildDir 'celv2'
+    Fresh $cSrc
+    Push-Location $Celv2Src
+    cmd /c "git archive HEAD | tar -x -C `"$($cSrc.Replace('\', '/'))`""; Run 'git archive of celv2'
+    $rev = git rev-parse --short HEAD
+    Pop-Location
+    InitCache "$BuildDir\celv2-init.cmake" $cSrc @()
+    if (Test-Path $cBld) { Remove-Item -Recurse -Force $cBld }
+    cmake -C "$BuildDir\celv2-init.cmake" -S $cSrc -B $cBld -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
+        "-DAVM_ROOT=$avmSrc" "-DAVM_LIB_BUILD=$avmBld"; Run 'celv2 configure'
+    cmake --build $cBld --target celv2enc --parallel $env:NUMBER_OF_PROCESSORS; Run 'celv2enc build'
+    Copy-Item "$cBld\celv2enc.exe" $toolsOut -Force
+    Set-Content -Encoding ascii (Join-Path $toolsOut 'celv2enc.version.txt') "celv2 $rev"
+
+    # 3. av2_mux: av2-tools ffbcb39 with the CelV2 GUI's own MP4 writer and the loop-restoration bounds fix.
+    $aSrc = Join-Path $BuildDir 'av2tools'; $aBld = Join-Path $BuildDir 'av2mux'
+    Fresh $aSrc
+    Push-Location $Av2Tools
+    cmd /c "git archive ffbcb39 | tar -x -C `"$($aSrc.Replace('\', '/'))`""; Run 'git archive of av2-tools'
+    Pop-Location
+    Push-Location $aSrc
+    foreach ($p in 'av2-tools-celv2.patch', 'av2-tools-lr-fix.patch') { git apply (Join-Path $root "third_party\av2-tools\$p"); Run "git apply $p" }
+    Pop-Location
+    $deps = (Join-Path $Av2Tools '_build\_deps').Replace('\', '/')  # FetchContent sources already on disk: no download
+    InitCache "$BuildDir\av2-init.cmake" $aSrc @('set(FETCHCONTENT_FULLY_DISCONNECTED ON CACHE BOOL "")',
+        "set(FETCHCONTENT_SOURCE_DIR_CLI11 `"$deps/cli11-src`" CACHE PATH `"`")",
+        "set(FETCHCONTENT_SOURCE_DIR_SPDLOG `"$deps/spdlog-src`" CACHE PATH `"`")",
+        "set(FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON `"$deps/nlohmann_json-src`" CACHE PATH `"`")",
+        'set(BUILD_TESTS OFF CACHE BOOL "")')
+    if (Test-Path $aBld) { Remove-Item -Recurse -Force $aBld }
+    cmake -C "$BuildDir\av2-init.cmake" -S $aSrc -B $aBld -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl; Run 'av2-tools configure'
+    cmake --build $aBld --target av2_mux --parallel $env:NUMBER_OF_PROCESSORS; Run 'av2_mux build'
+    Copy-Item "$aBld\apps\av2_mux\av2_mux.exe" $toolsOut -Force
+    # UTF-8 argv for paths outside the code page, as the CelV2 GUI ships it.
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$cSrc\gui\utf8-manifest.ps1" -Exe (Join-Path $toolsOut 'av2_mux.exe'); Run 'utf8-manifest'
+}
+
+# The plugin, its tests and the stand-in host. No /Zi or /DEBUG: a PDB path would carry the builder's folder.
+$obj = Join-Path $bin 'obj'
+New-Item -ItemType Directory -Force $obj | Out-Null
+$env:CL = $null
+$flags = '/nologo', '/c', '/O2', '/MT', '/EHsc', '/std:c++17', '/utf-8', '/W4', '/DUNICODE', '/D_UNICODE', '/DNOMINMAX', '/D_CRT_SECURE_NO_WARNINGS',
+    "/I$root\third_party\aviutl2_sdk", "/d1trimfile:$root\"
+$srcs = @(Get-ChildItem (Join-Path $root 'src') -Filter *.cpp | ForEach-Object { $_.FullName })
+& cl @flags "/Fo$obj\" @srcs (Join-Path $root 'tests\tests.cpp') (Join-Path $root 'tests\host.cpp'); Run 'cl'
+# CELV2_TEST_INI (settings.cpp reads CELV2_AVIUTL2_INI): only in tests.exe and celv2_test.auo2 (for host.exe), never celv2.auo2.
+& cl @flags /DCELV2_TEST_INI "/Fo$obj\settings_test.obj" (Join-Path $root 'src\settings.cpp'); Run 'cl settings_test'
+& rc /nologo /c65001 "/fo$obj\plugin.res" (Join-Path $root 'src\plugin.rc'); Run 'rc'
+$link = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe'  # Git's usr\bin has its own link
+$libs = 'user32.lib', 'gdi32.lib', 'comctl32.lib', 'shell32.lib', 'ole32.lib', 'comdlg32.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib'
+$objs = @($srcs | ForEach-Object { Join-Path $obj ([IO.Path]::GetFileNameWithoutExtension($_) + '.obj') }) + "$obj\plugin.res"
+$testObjs = @($objs | ForEach-Object { $_ -replace '\\settings\.obj$', '\settings_test.obj' })
+& $link /nologo /DLL "/OUT:$bin\celv2.auo2" "/IMPLIB:$obj\celv2.lib" @objs @libs; Run 'link celv2.auo2'
+& $link /nologo /DLL "/OUT:$bin\celv2_test.auo2" "/IMPLIB:$obj\celv2_test.lib" @testObjs @libs; Run 'link celv2_test.auo2'
+& $link /nologo "/OUT:$bin\tests.exe" @testObjs "$obj\tests.obj" @libs; Run 'link tests.exe'
+& $link /nologo "/OUT:$bin\host.exe" "$obj\host.obj"; Run 'link host.exe'
+if ([IO.File]::ReadAllText("$bin\celv2.auo2", [Text.Encoding]::Unicode).Contains('CELV2_AVIUTL2_INI')) { Fail 'celv2.auo2 reads CELV2_AVIUTL2_INI' }
+Write-Host "build_aviutl2_plugin: $bin\celv2.auo2"
+
+if ($Test) {
+    # tests.exe <celv2 source root, for its option list> <tools folder>. Without a -Tools run, the celv2 work tree
+    # (read only); without either, TestOptionNamesExist prints SKIP.
+    $cSrc = Join-Path $BuildDir 'celv2src'
+    if (-not (Test-Path "$cSrc\src\main.cpp")) { $cSrc = $Celv2Src }
+    & (Join-Path $bin 'tests.exe') $cSrc $toolsOut; Run 'tests'
+}
+
+if ($Package) {
+    foreach ($f in 'celv2enc.exe', 'av2_mux.exe') { if (-not (Test-Path (Join-Path $toolsOut $f))) { Fail "missing $toolsOut\$f (run with -Tools)" } }
+    $stage = Join-Path $root 'dist\stage'
+    Fresh $stage
+    New-Item -ItemType Directory "$stage\celv2" | Out-Null
+    Copy-Item "$bin\celv2.auo2" $stage
+    Copy-Item "$toolsOut\celv2enc.exe", "$toolsOut\celv2enc.version.txt", "$toolsOut\av2_mux.exe" "$stage\celv2"
+    Copy-Item "$root\README_ja.txt", "$root\LICENSE" $stage
+    Copy-Item -Recurse "$root\third_party" "$stage\third_party"
+    Remove-Item "$stage\third_party\aviutl2_sdk\*.h", "$stage\third_party\aviutl2_sdk\README.txt" -ErrorAction SilentlyContinue
+    # A build path in a binary (__FILE__, a PDB path) would publish the builder's user name.
+    foreach ($f in Get-ChildItem -Recurse -File $stage -Include *.exe, *.dll, *.auo2) {
+        $b = [IO.File]::ReadAllBytes($f.FullName)
+        $s = ([Text.Encoding]::ASCII.GetString($b) + [Text.Encoding]::Unicode.GetString($b)).ToLowerInvariant()
+        if ($s.Contains(':\users\') -or $s.Contains(':/users/')) { Fail "$($f.Name) holds a path under C:\Users" }
+    }
+    $zip = Join-Path $root ("dist\CelV2-AviUtl2-{0}.zip" -f (Get-Date -Format 'yyyyMMdd'))
+    if (Test-Path $zip) { Remove-Item -Force $zip }
+    # ZipFile.CreateFromDirectory in .NET Framework 4.x writes backslash separators; build entries by hand with '/'.
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $za = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
+    try {
+        foreach ($f in Get-ChildItem -Recurse -File $stage) {
+            $rel = $f.FullName.Substring($stage.Length + 1).Replace('\', '/')
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($za, $f.FullName, $rel)
+        }
+    } finally { $za.Dispose() }
+    Write-Host "build_aviutl2_plugin: $zip"
+}
