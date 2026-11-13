@@ -71,10 +71,12 @@ if ($Tools) {
         # __FILE__ in AVM and in the TFLite dependencies it unpacks into its build folder: no builder's path.
         $map = ('/clang:-ffile-prefix-map={0}=avm /clang:-ffile-prefix-map={1}=avm /clang:-ffile-prefix-map={2}=avm-build /clang:-ffile-prefix-map={3}=avm-build' -f
             $avmSrc.Replace('\', '/'), $avmSrc, $avmBld.Replace('\', '/'), $avmBld)
+        # TFLite off (ML_PART_SPLIT and DIP_EXT_PRUNING would force it on): CelV2 never calls AVM's ML pruning; keeps third-party notices to AVM only.
         cmake -S $avmSrc -B $avmBld -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
             -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -Dprotobuf_MSVC_STATIC_RUNTIME=ON `
             "-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS $map" "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /GR /EHsc $map" `
-            -DENABLE_TESTS=0 -DENABLE_DOCS=0 "-DCMAKE_ASM_NASM_COMPILER=$((Get-Command nasm.exe).Source)"; Run 'AVM configure'
+            -DENABLE_TESTS=0 -DENABLE_DOCS=0 "-DCMAKE_ASM_NASM_COMPILER=$((Get-Command nasm.exe).Source)" `
+            -DCONFIG_TENSORFLOW_LITE=0 -DCONFIG_ML_PART_SPLIT=0 -DCONFIG_DIP_EXT_PRUNING=0; Run 'AVM configure'
         cmake --build $avmBld --target avmenc --parallel $env:NUMBER_OF_PROCESSORS; Run 'AVM build'
     }
 
