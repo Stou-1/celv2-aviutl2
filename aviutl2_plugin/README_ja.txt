@@ -85,7 +85,7 @@ AV2 に対応した再生ソフトはまだほとんどありません。書き�
 ■ ライセンス
 
 - CelV2（このプラグインと celv2enc.exe）: BSD 3-Clause Clear License（LICENSE）。
-- celv2enc.exe に静的に入っているもの（AVM、TensorFlow Lite など）: third_party\celv2enc\NOTICE.txt と
+- celv2enc.exe に静的に入っているもの（AVM と、AVM の third_party の vector、x86inc）: third_party\celv2enc\NOTICE.txt と
   third_party\avm\、third_party\celv2enc\licenses\。
 - av2_mux.exe（av2-tools）: third_party\av2-tools\（LICENSE、PATENTS、README.txt、THIRD_PARTY_NOTICES.txt、変更の patch）。
 - AviUtl ExEdit2 Plugin SDK のヘッダー: MIT License、Copyright (c) 2025 Kenkun（third_party\aviutl2_sdk\license.txt）。

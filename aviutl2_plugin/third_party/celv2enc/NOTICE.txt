@@ -10,20 +10,9 @@ AVM (AV2 reference software, v1.0.0, https://gitlab.com/AOMediaCodec/avm)
   BSD 3-Clause Clear License and the Alliance for Open Media Patent License 1.0:
   third_party\avm\LICENSE and third_party\avm\PATENTS.
 
-Libraries that AVM's encoder side links (its TFLite-based partition models):
-  TensorFlow Lite (v2.17, from AVM's third_party)  Apache License 2.0   licenses\tensorflow-lite.txt
-  XNNPACK                                           BSD 3-Clause         licenses\XNNPACK.txt
-  ruy                                               Apache License 2.0   licenses\ruy.txt
-  FlatBuffers                                       Apache License 2.0   licenses\flatbuffers.txt
-  Abseil                                            Apache License 2.0   licenses\abseil-cpp.txt
-  gemmlowp (headers)                                Apache License 2.0   licenses\gemmlowp.txt
-  Eigen (headers)                                   MPL 2.0              licenses\eigen-MPL2.txt
-      Source: https://gitlab.com/libeigen/eigen (the copy in AVM's third_party\eigen.tar.gz).
-  cpuinfo                                           BSD 2-Clause         licenses\cpuinfo.txt
-  pthreadpool                                       BSD 2-Clause         licenses\pthreadpool.txt
-  FP16, FXdiv, psimd (headers)                      MIT                  licenses\FP16.txt, FXdiv.txt, psimd.txt
-  FarmHash                                          MIT                  licenses\farmhash.txt
-  Ooura FFT (fft2d)                                 its own notice       licenses\fft2d.txt
+Code from AVM's third_party folder that AVM builds into its library:
+  vector                            Copyright (c) 2016 Peter Goldsborough, MIT             licenses\vector.txt
+  x86inc (assembly macros)          Copyright (C) 2005-2012 x264 project, ISC              licenses\x86inc.txt
 
 Vulkan headers (Khronos, Apache-2.0 OR MIT) are compiled in for the GPU path. No Vulkan DLL is
 shipped: celv2enc loads the system's vulkan-1.dll (installed with the GPU driver) at run time, and
