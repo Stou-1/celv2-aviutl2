@@ -68,7 +68,7 @@ if ($Tools) {
         Push-Location $AvmRoot
         cmd /c "git ls-files -z | tar --null -T - -cf - | tar -xf - -C `"$($avmSrc.Replace('\', '/'))`""; Run 'copy of AVM'
         Pop-Location
-        # __FILE__ in AVM and in the TFLite dependencies it unpacks into its build folder: no builder's path.
+        # __FILE__ in AVM's sources and in files generated in its build folder: no builder's path.
         $map = ('/clang:-ffile-prefix-map={0}=avm /clang:-ffile-prefix-map={1}=avm /clang:-ffile-prefix-map={2}=avm-build /clang:-ffile-prefix-map={3}=avm-build' -f
             $avmSrc.Replace('\', '/'), $avmSrc, $avmBld.Replace('\', '/'), $avmBld)
         # TFLite off (ML_PART_SPLIT and DIP_EXT_PRUNING would force it on): CelV2 never calls AVM's ML pruning; keeps third-party notices to AVM only.
