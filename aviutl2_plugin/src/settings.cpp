@@ -37,53 +37,33 @@ template <size_t N> int IndexOf(const wchar_t* const (&keys)[N], const std::wstr
 }  // namespace
 
 const std::vector<const wchar_t*>& AdvancedTabs() {
-    static const std::vector<const wchar_t*> tabs = { L"画質", L"フレーム構成", L"qindex の差", L"フィルター",
-                                                      L"予測・符号化", L"速度・処理" };
+    static const std::vector<const wchar_t*> tabs = { L"画質", L"フレーム構成", L"フィルター", L"速度・処理" };
     return tabs;
 }
 
-// Labels and defaults from the usage at the top of src/main.cpp.
+// The CelV2 GUI's 詳細設定 rows, names and tabs (gui/CelV2.Ui/AdvancedDialog.cs), less those that do not apply here
+// (圧縮済みの動画 and its 上限: AviUtl2 sends uncompressed frames; 出力形式: MP4 only; 判定の場所 and the audio ones
+// are in the settings dialog). Defaults from the usage at the top of src/main.cpp.
 const std::vector<AdvancedOption>& AdvancedOptions() {
     using K = OptKind;
     static const std::vector<AdvancedOption> options = {
-        { L"qindex", L"qindex（小さいほど高画質）", 0, K::Int, 0, 255, L"画質の設定のまま", nullptr },
-        { L"bit-depth", L"符号化のビット深度", 0, K::Choice, 0, 0, L"10 ビット", L"10=10 ビット|8=8 ビット" },
-        { L"keyint", L"キーフレームの最大間隔（0 = 制限なし）", 1, K::Int, 0, 1e6, L"画質の設定のまま", nullptr },
-        { L"scenecut", L"場面の切り替わりをキーフレームに", 1, K::OnOff, 0, 0, L"オン", nullptr },
+        { L"qindex", L"qindex（1〜255、小さいほど高画質）", 0, K::Int, 1, 255, L"画質の設定のまま", nullptr },
+        { L"keyint", L"キーフレーム間隔（枚）", 1, K::Int, 0, 1e6, L"画質の設定のまま", nullptr },
+        { L"scenecut", L"場面の切り替わり", 1, K::OnOff, 0, 0, L"オン", nullptr },
+        { L"bframes", L"B フレーム数", 1, K::Int, 0, 15, L"画質に応じて 7 か 3", nullptr },
         { L"refs", L"参照フレーム数", 1, K::Int, 1, 7, L"画質の設定のまま（7）", nullptr },
-        { L"bframes", L"B フレーム数（0〜15）", 1, K::Int, 0, 15, L"画質に応じて 7 か 3", nullptr },
-        { L"pyramid", L"B フレームの階層", 1, K::OnOff, 0, 0, L"オン", nullptr },
-        { L"gop-still", L"16 フレームのミニ GOP にする静止の割合", 1, K::Real, 0, 1, L"0（いつも 16）", nullptr },
-        { L"gop-trial", L"ミニ GOP を 2 通り試す", 1, K::OnOff, 0, 0, L"オフ（最高画質でオン）", nullptr },
-        { L"parallel-b", L"B フレームの同時符号化", 1, K::Choice, 0, 0, L"自動", L"auto=自動|1=オン|0=オフ" },
-        { L"kq", L"キーフレーム", 2, K::Int, -255, 255, L"0", nullptr },
-        { L"bq", L"B フレーム", 2, K::Int, -255, 255, L"16", nullptr },
-        { L"aq", L"隠しフレーム（アンカー）", 2, K::Int, -255, 255, L"-16", nullptr },
-        { L"mq", L"階層の真ん中のフレーム", 2, K::Int, -255, 255, L"0", nullptr },
-        { L"level-step", L"階層 1 段ごとの差", 2, K::Int, 0, 255, L"8", nullptr },
-        { L"level-step-16", L"同（16 フレームのミニ GOP）", 2, K::Int, 0, 255, L"階層 1 段ごとの差と同じ", nullptr },
-        { L"key-boost", L"静止の多いキーフレームを良くする最大量", 2, K::Int, 0, 255, L"48", nullptr },
-        { L"anchor-boost", L"静止の多いアンカーを良くする最大量", 2, K::Int, 0, 255, L"24", nullptr },
-        { L"deltaq", L"ブロックごとの qindex（時間方向の依存から）", 2, K::OnOff, 0, 0, L"オフ", nullptr },
-        { L"tplq", L"依存モデルで qindex を決めるフレーム", 2, K::Choice, 0, 0, L"使わない",
-          L"0=使わない|1=キーフレーム|2=キーフレームとアンカー" },
-        { L"deblock-delta", L"デブロックの強さ", 3, K::Int, -16, 15, L"2", nullptr },
-        { L"deblock-search", L"デブロックの強さをフレームごとに探す", 3, K::OnOff, 0, 0, L"オフ（最高画質でオン）", nullptr },
-        { L"cdef", L"CDEF", 3, K::OnOff, 0, 0, L"オン", nullptr },
-        { L"ccso", L"CCSO（色差のオフセット）", 3, K::OnOff, 0, 0, L"オン", nullptr },
-        { L"rd-pass", L"分割とモードを CPU で選び直す", 4, K::OnOff, 0, 0, L"オン", nullptr },
-        { L"tcq", L"輝度の trellis 量子化", 4, K::OnOff, 0, 0, L"オン", nullptr },
-        { L"mrls", L"遠い参照ラインからのイントラ予測", 4, K::OnOff, 0, 0, L"オン", nullptr },
-        { L"amvd", L"動きベクトル差分の短い表し方（AMVD）", 4, K::OnOff, 0, 0, L"オン", nullptr },
-        { L"flexmv", L"動きベクトルの精度の切り替え", 4, K::OnOff, 0, 0, L"オン", nullptr },
-        { L"tmv", L"時間方向の動きベクトル候補", 4, K::OnOff, 0, 0, L"オフ", nullptr },
-        { L"threads", L"タイルの CPU スレッド数", 5, K::Int, 0, 1024, L"0（タイルごとに 1）", nullptr },
-        { L"tile-columns", L"タイルの列（2 の何乗か）", 5, K::Int, 0, 4, L"大きさから自動", nullptr },
-        { L"tile-rows", L"タイルの行（2 の何乗か）", 5, K::Int, 0, 4, L"大きさから自動", nullptr },
-        { L"workers", L"同時に符号化する塊の数（auto も可）", 5, K::IntOrAuto, 1, 16, L"1", nullptr },
-        { L"chunk-memory", L"塊の先読みに使うメモリ（MB）", 5, K::Int, 64, 1e7, L"4096", nullptr },
-        { L"memory-limit", L"メモリの上限（MB、auto も可）", 5, K::IntOrAuto, 1, 1e7, L"搭載量の 80%", nullptr },
-        { L"psnr", L"最後に PSNR を表示", 5, K::Switch, 0, 0, L"出さない", nullptr },
+        { L"bq", L"B フレームの qindex 差", 1, K::Int, -255, 255, L"16", nullptr },
+        { L"aq", L"隠し参照フレームの qindex 差", 1, K::Int, -255, 255, L"-16", nullptr },
+        { L"kq", L"キーフレームの qindex 差", 1, K::Int, -255, 255, L"0", nullptr },
+        { L"deblock-delta", L"デブロック強度", 2, K::Int, -16, 15, L"2", nullptr },
+        { L"cdef", L"CDEF", 2, K::OnOff, 0, 0, L"オン", nullptr },
+        { L"grain", L"フィルムグレイン（0 = オフ）", 2, K::Int, 0, 50, L"自動（実写は 25）", nullptr },
+        { L"tile-columns", L"タイル（横）", 3, K::Choice, 0, 0, L"自動", L"0=1|1=2|2=4" },
+        { L"tile-rows", L"タイル（縦）", 3, K::Choice, 0, 0, L"自動", L"0=1|1=2|2=4" },
+        { L"threads", L"スレッド数", 3, K::Int, 0, 256, L"0（自動）", nullptr },
+        { L"parallel-b", L"B フレームの並列処理", 3, K::Choice, 0, 0, L"自動", L"1=する|0=しない" },
+        { L"workers", L"場面ごとの並列", 3, K::Choice, 0, 0, L"自動", L"1=1|2=2|4=4" },
+        { L"priority", L"CPU の優先度", 3, K::Choice, 0, 0, L"ほかのソフトを優先", L"normal=通常" },
     };
     return options;
 }
@@ -144,6 +124,10 @@ std::vector<std::wstring> EncoderArgs(const Settings& s, const std::wstring& ivf
     if (!s.device.empty()) a.insert(a.end(), { L"--device", s.device });
     if (s.tune != Tune::None) a.insert(a.end(), { L"--tune", kTuneKeys[int(s.tune)] });
     if (s.maxEffort) a.insert(a.end(), { L"--preset", L"max" });
+    // The GUI's defaults where they differ from celv2enc's: scene chunks from the memory and cores, below-normal priority.
+    auto unset = [&](const wchar_t* name) { auto it = s.advanced.find(name); return it == s.advanced.end() || Blank(it->second); };
+    if (unset(L"workers")) a.insert(a.end(), { L"--workers", L"auto" });
+    if (unset(L"priority")) a.insert(a.end(), { L"--priority", L"below" });
     for (const auto& o : AdvancedOptions()) {
         auto it = s.advanced.find(o.name);
         if (it == s.advanced.end() || Blank(it->second)) continue;
@@ -169,7 +153,7 @@ std::vector<std::wstring> SplitArgs(const std::wstring& text) {
 std::wstring ConfigText(const Settings& s) {
     std::wstring t = std::wstring(kQualityNames[int(s.quality)]) + L" / " + (s.device.empty() ? L"自動" : s.device) +
                      L" / " + kTuneNames[int(s.tune)];
-    if (s.maxEffort) t += L" / 最高画質";
+    if (s.maxEffort) t += L" / とても遅い";
     if (s.aacKind != AacKind::LC || s.audioKbps != 192) t += L" / 音声 " + AacChoiceName(s.aacKind, s.audioKbps);
     for (auto& kv : s.advanced)
         if (!Blank(kv.second)) { t += L" +詳細"; break; }
@@ -200,7 +184,6 @@ std::vector<Device> ParseDeviceList(const std::string& out) {
 
 Settings LoadSettings(const std::wstring& ini) {
     Settings s;
-    s.folder = Read(ini, L"Folder");
     s.quality = Quality(IndexOf(kQualityKeys, Read(ini, L"Quality"), int(Quality::Standard)));
     s.device = Read(ini, L"Device");
     s.tune = Tune(IndexOf(kTuneKeys, Read(ini, L"Tune"), int(Tune::None)));
@@ -232,7 +215,7 @@ bool SaveSettings(const Settings& s, const std::wstring& ini) {
     };
     for (const auto& kv : s.advanced)
         if (!Blank(kv.second) && !put((L"opt-" + kv.first).c_str(), kv.second)) return false;
-    return put(L"Folder", s.folder) && put(L"Quality", kQualityKeys[int(s.quality)]) && put(L"Device", s.device) &&
+    return put(L"Quality", kQualityKeys[int(s.quality)]) && put(L"Device", s.device) &&
            put(L"Tune", kTuneKeys[int(s.tune)]) && put(L"Extra", s.extra) && put(L"ShowLog", s.showLog ? L"1" : L"0") &&
            put(L"MaxEffort", s.maxEffort ? L"1" : L"0") && put(L"AudioCodec", kAacKeys[int(s.aacKind)]) &&
            put(L"AudioKbps", std::to_wstring(s.audioKbps));

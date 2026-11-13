@@ -109,16 +109,18 @@ static void TestPa64ChromaAverage() {
 
 // --- settings ---
 
+// The GUI's defaults that differ from celv2enc's come after the presets: --workers auto, --priority below.
 static void TestEncoderArgsPresets() {
     Settings s;
     CHECK(EncoderArgs(s, L"t.ivf") == (V{ L"-i", L"-", L"-o", L"t.ivf", L"--colour", L"709", L"--range", L"limited", L"--progress",
-                                          L"--qindex", L"170", L"--refs", L"7" }));
+                                          L"--qindex", L"170", L"--refs", L"7", L"--workers", L"auto", L"--priority", L"below" }));
     s.quality = Quality::High;
     CHECK(EncoderArgs(s, L"t.ivf") == (V{ L"-i", L"-", L"-o", L"t.ivf", L"--colour", L"709", L"--range", L"limited", L"--progress",
-                                          L"--qindex", L"60", L"--keyint", L"240", L"--refs", L"7" }));
+                                          L"--qindex", L"60", L"--keyint", L"240", L"--refs", L"7",
+                                          L"--workers", L"auto", L"--priority", L"below" }));
     s.quality = Quality::Small;
     CHECK(EncoderArgs(s, L"t.ivf") == (V{ L"-i", L"-", L"-o", L"t.ivf", L"--colour", L"709", L"--range", L"limited", L"--progress",
-                                          L"--qindex", L"200", L"--refs", L"7" }));
+                                          L"--qindex", L"200", L"--refs", L"7", L"--workers", L"auto", L"--priority", L"below" }));
 }
 
 static void TestEncoderArgsDeviceTune() {
@@ -128,14 +130,16 @@ static void TestEncoderArgsDeviceTune() {
     s.extra = L"--bq 20";
     CHECK(EncoderArgs(s, L"t.ivf") == (V{ L"-i", L"-", L"-o", L"t.ivf", L"--colour", L"709", L"--range", L"limited", L"--progress",
                                           L"--qindex", L"170", L"--refs", L"7", L"--device", L"vulkan",
-                                          L"--tune", L"animation", L"--bq", L"20" }));
+                                          L"--tune", L"animation", L"--workers", L"auto", L"--priority", L"below",
+                                          L"--bq", L"20" }));
     s.tune = Tune::Film;
     CHECK(EncoderArgs(s, L"t.ivf")[16] == L"film");
     s.tune = Tune::Still;
     CHECK(EncoderArgs(s, L"t.ivf")[16] == L"still");
 }
 
-// "とても遅いが最高画質": --preset max after the presets, before the extra options (which still win).
+// 速度 "とても遅い（小さく）": --preset max after the presets, before the extra options (which still win).
+// The 画質 choice still counts with it: --preset max leaves --qindex alone.
 static void TestEncoderArgsMaxEffort() {
     Settings s;
     s.tune = Tune::Animation;
@@ -143,19 +147,23 @@ static void TestEncoderArgsMaxEffort() {
     s.extra = L"--bq 20";
     CHECK(EncoderArgs(s, L"t.ivf") == (V{ L"-i", L"-", L"-o", L"t.ivf", L"--colour", L"709", L"--range", L"limited", L"--progress",
                                           L"--qindex", L"170", L"--refs", L"7", L"--tune", L"animation",
-                                          L"--preset", L"max", L"--bq", L"20" }));
+                                          L"--preset", L"max", L"--workers", L"auto", L"--priority", L"below", L"--bq", L"20" }));
+    s.quality = Quality::High;
+    CHECK(EncoderArgs(s, L"t.ivf")[10] == L"60");
 }
 
 // 詳細設定: each set option after --preset, in the table's order, before the extra options; "" = celv2enc's default.
+// A set 場面ごとの並列 or CPU の優先度 replaces the GUI's default rather than repeating the option.
 static void TestEncoderArgsAdvanced() {
     Settings s;
     s.maxEffort = true;
     s.extra = L"--bq 20";
-    s.advanced = { { L"psnr", L"1" }, { L"workers", L"auto" }, { L"cdef", L"0" }, { L"bframes", L"3" }, { L"kq", L"" } };
+    s.advanced = { { L"priority", L"normal" }, { L"workers", L"2" }, { L"cdef", L"0" }, { L"bframes", L"3" }, { L"kq", L"" },
+                   { L"tile-columns", L"1" } };
     CHECK(EncoderArgs(s, L"t.ivf") == (V{ L"-i", L"-", L"-o", L"t.ivf", L"--colour", L"709", L"--range", L"limited", L"--progress",
                                           L"--qindex", L"170", L"--refs", L"7", L"--preset", L"max",
-                                          L"--bframes", L"3", L"--cdef", L"0", L"--workers", L"auto", L"--psnr",
-                                          L"--bq", L"20" }));
+                                          L"--bframes", L"3", L"--cdef", L"0", L"--tile-columns", L"1", L"--workers", L"2",
+                                          L"--priority", L"normal", L"--bq", L"20" }));
 }
 
 static const AdvancedOption* FindAdvanced(const wchar_t* name) {
@@ -169,17 +177,23 @@ static void TestAdvancedCheck() {
     auto ok = [](const wchar_t* name, const wchar_t* v) { auto o = FindAdvanced(name); return o && CheckAdvanced(*o, v).empty(); };
     CHECK(ok(L"bframes", L"") && ok(L"bframes", L"15") && ok(L"bframes", L" 0 "));
     CHECK(bad(L"bframes", L"16") && bad(L"bframes", L"-1") && bad(L"bframes", L"abc") && bad(L"bframes", L"1.5"));
-    CHECK(ok(L"gop-still", L"0.5") && ok(L"gop-still", L"1") && bad(L"gop-still", L"1.5") && bad(L"gop-still", L"x"));
-    CHECK(ok(L"workers", L"auto") && ok(L"workers", L"16") && bad(L"workers", L"0") && bad(L"workers", L"17"));
+    CHECK(ok(L"qindex", L"1") && ok(L"qindex", L"255") && bad(L"qindex", L"0"));
+    CHECK(ok(L"grain", L"0") && ok(L"grain", L"50") && bad(L"grain", L"51") && bad(L"grain", L"-1"));
+    CHECK(ok(L"workers", L"4") && bad(L"workers", L"auto") && bad(L"workers", L"3"));  // 自動 is the default (not passed)
+    CHECK(ok(L"tile-columns", L"2") && bad(L"tile-columns", L"4"));  // log2 of the GUI's 1 / 2 / 4
+    CHECK(ok(L"priority", L"normal") && bad(L"priority", L"below"));
     CHECK(ok(L"deblock-delta", L"-16") && bad(L"deblock-delta", L"16"));
     CHECK(ok(L"cdef", L"0") && ok(L"cdef", L"1") && bad(L"cdef", L"2"));
-    CHECK(ok(L"tplq", L"2") && bad(L"tplq", L"3"));
-    CHECK(ok(L"parallel-b", L"auto") && bad(L"parallel-b", L"yes"));
-    CHECK(ok(L"psnr", L"1") && bad(L"psnr", L"0"));
-    // None of the options the plugin decides itself, or that cannot work in it.
-    for (const wchar_t* n : { L"i", L"o", L"colour", L"range", L"progress", L"list-devices", L"frames", L"pass", L"stats",
-                              L"target-size", L"recon", L"mdcv", L"cll", L"device", L"tune", L"preset" })
-        for (const auto& o : AdvancedOptions()) CHECK(std::wstring(o.name) != n);
+    CHECK(ok(L"parallel-b", L"0") && bad(L"parallel-b", L"auto"));
+    // The GUI's rows only, with the GUI's names (gui/CelV2.Ui/AdvancedDialog.cs).
+    std::vector<std::wstring> names, labels;
+    for (const auto& o : AdvancedOptions()) names.push_back(o.name), labels.push_back(o.label);
+    CHECK(names == (std::vector<std::wstring>{ L"qindex", L"keyint", L"scenecut", L"bframes", L"refs", L"bq", L"aq", L"kq",
+                                               L"deblock-delta", L"cdef", L"grain", L"tile-columns", L"tile-rows", L"threads",
+                                               L"parallel-b", L"workers", L"priority" }));
+    CHECK(labels[1] == L"キーフレーム間隔（枚）" && labels[5] == L"B フレームの qindex 差" && labels[8] == L"デブロック強度" &&
+          labels[14] == L"B フレームの並列処理" && labels[15] == L"場面ごとの並列" && labels[16] == L"CPU の優先度");
+    CHECK(AdvancedTabs().size() == 4 && std::wstring(AdvancedTabs()[0]) == L"画質" && std::wstring(AdvancedTabs()[3]) == L"速度・処理");
     for (const auto& o : AdvancedOptions()) CHECK(o.tab >= 0 && o.tab < int(AdvancedTabs().size()));
 }
 
@@ -205,16 +219,16 @@ static void TestConfigText() {
     CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ"));
     s.maxEffort = true;
     s.extra = L"--x 1";
-    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / 最高画質 +追加"));
+    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / とても遅い +追加"));
     s.advanced = { { L"kq", L"" } };
-    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / 最高画質 +追加"));
+    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / とても遅い +追加"));
     s.advanced = { { L"kq", L"-8" } };
-    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / 最高画質 +詳細 +追加"));
+    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / とても遅い +詳細 +追加"));
     s.audioKbps = 96;  // shown only when not the default AAC 192
-    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / 最高画質 / 音声 AAC 96 kbps +詳細 +追加"));
+    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / とても遅い / 音声 AAC 96 kbps +詳細 +追加"));
     s.aacKind = AacKind::HEv2;
     s.audioKbps = 32;
-    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / 最高画質 / 音声 HE-AACv2 32 kbps +詳細 +追加"));
+    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / とても遅い / 音声 HE-AACv2 32 kbps +詳細 +追加"));
 }
 
 static void TestParseDeviceList() {
@@ -232,16 +246,15 @@ static void TestIniRoundTrip() {
     std::wstring dir = TempDir(L"設定 テスト");
     std::wstring ini = dir + L"\\sub\\settings.ini";
     Settings d = LoadSettings(ini);  // missing file: defaults
-    CHECK(d.quality == Quality::Standard && d.device.empty() && d.tune == Tune::None && d.extra.empty() && d.folder.empty() && d.showLog && !d.maxEffort && d.audioKbps == 192);
+    CHECK(d.quality == Quality::Standard && d.device.empty() && d.tune == Tune::None && d.extra.empty() && d.showLog && !d.maxEffort && d.audioKbps == 192);
     Settings s;
-    s.folder = L"D:\\CelV2 フォルダ";
     s.quality = Quality::Small;
     s.device = L"vulkan2";
     s.tune = Tune::Still;
     s.extra = L"--bq 20 --mdcv \"G(1,2)\"";
     s.showLog = false;
     s.maxEffort = true;
-    s.advanced = { { L"gop-still", L"0.5" }, { L"workers", L"auto" }, { L"kq", L"-8" }, { L"bq", L"" } };
+    s.advanced = { { L"grain", L"10" }, { L"workers", L"2" }, { L"kq", L"-8" }, { L"bq", L"" } };
     s.aacKind = AacKind::HEv2;
     s.audioKbps = 32;
     CHECK(SaveSettings(s, ini));
@@ -249,8 +262,7 @@ static void TestIniRoundTrip() {
     CHECK(r.aacKind == AacKind::HEv2);
     CHECK_EQ(r.audioKbps, 32);
     CHECK(r.maxEffort);
-    CHECK(r.advanced == (std::map<std::wstring, std::wstring>{ { L"gop-still", L"0.5" }, { L"workers", L"auto" }, { L"kq", L"-8" } }));
-    CHECK_EQ(r.folder, s.folder);
+    CHECK(r.advanced == (std::map<std::wstring, std::wstring>{ { L"grain", L"10" }, { L"workers", L"2" }, { L"kq", L"-8" } }));
     CHECK(r.quality == Quality::Small);
     CHECK_EQ(r.device, s.device);
     CHECK(r.tune == Tune::Still);
@@ -260,7 +272,7 @@ static void TestIniRoundTrip() {
     CHECK(SaveSettings(s, ini));
     CHECK(LoadSettings(ini).aacKind == AacKind::LC && LoadSettings(ini).audioKbps == 192);
     CHECK(SaveSettings(Settings(), ini));  // saving again overwrites
-    CHECK(LoadSettings(ini).folder.empty());
+    CHECK(!LoadSettings(ini).maxEffort);
     RemoveTree(dir);
 }
 
@@ -298,31 +310,23 @@ static void WriteFileBytes(const std::wstring& path, const std::string& bytes) {
 
 static bool Exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
-// The bundled DLL\celv2 first, then the DLL's folder, then the configured one; both tools from one folder.
+// The bundled DLL\celv2 first, then the DLL's folder; both tools from one folder.
 static void TestFindTools() {
-    std::wstring a = TempDir(L"設定 A"), b = TempDir(L"dll B"), sub = b + L"\\celv2";
-    CHECK(ToolFolders(a, b) == (V{ sub, b, a }));
-    CHECK(ToolFolders(L"", b) == (V{ sub, b }));
-    CHECK(ToolFolders(a, L"") == (V{ a }));
+    std::wstring b = TempDir(L"dll B"), sub = b + L"\\celv2";
+    CHECK(ToolFolders(b) == (V{ sub, b }));
+    CHECK(ToolFolders(L"").empty());
     auto is = [](const Tools& t, const std::wstring& folder) {
         return t.celv2enc == folder + L"\\celv2enc.exe" && t.av2mux == folder + L"\\av2_mux.exe";
     };
-    WriteFileBytes(a + L"\\celv2enc.exe", "x");
-    WriteFileBytes(a + L"\\av2_mux.exe", "x");
-    CHECK(is(FindTools(a, b), a));
-    CHECK(is(FindTools(a, L""), a));
     CreateDirectoryW(sub.c_str(), nullptr);
     WriteFileBytes(sub + L"\\celv2enc.exe", "x");  // celv2enc in DLL\celv2, av2_mux in the DLL's folder: never mixed
     WriteFileBytes(b + L"\\av2_mux.exe", "x");
-    CHECK(is(FindTools(a, b), a));
-    Tools none = FindTools(L"", b);
+    Tools none = FindTools(b);
     CHECK(none.celv2enc.empty() && none.av2mux.empty());
-    WriteFileBytes(b + L"\\celv2enc.exe", "x");  // the DLL's folder before the configured one
-    CHECK(is(FindTools(a, b), b));
-    WriteFileBytes(sub + L"\\av2_mux.exe", "x");  // the bundled subfolder before both
-    CHECK(is(FindTools(a, b), sub));
-    CHECK(is(FindTools(L" \"" + a + L"\" ", L""), a));  // quotes and spaces around the configured folder
-    RemoveTree(a);
+    WriteFileBytes(b + L"\\celv2enc.exe", "x");  // both in the DLL's folder
+    CHECK(is(FindTools(b), b));
+    WriteFileBytes(sub + L"\\av2_mux.exe", "x");  // the bundled subfolder first
+    CHECK(is(FindTools(b), sub));
     RemoveTree(b);
 }
 
@@ -708,15 +712,14 @@ static bool IsMp4(const std::wstring& path) {
     return b.size() > 8 && b.substr(4, 4) == "ftyp";
 }
 static bool HaveTools(const char* test) {
-    Tools t = FindTools(g_tools, L"");
+    Tools t = FindTools(g_tools);
     if (!g_tools.empty() && !t.celv2enc.empty() && !t.av2mux.empty()) return true;
     std::printf("skip: %s (no toolsDir with celv2enc.exe and av2_mux.exe)\n", test);
     return false;
 }
-// Settings that find the tools in toolsDir and decide on the CPU (works on every PC).
+// Settings that decide on the CPU (works on every PC); the encode tests pass toolsDir as the plugin's folder.
 static Settings ToolSettings() {
     Settings s;
-    s.folder = g_tools;
     s.device = L"cpu";
     return s;
 }
@@ -724,7 +727,7 @@ static Settings ToolSettings() {
 static void TestEncodeOddSize() {
     std::wstring d = TempDir(L"odd");
     OUTPUT_INFO o = FakeInfo(65, 64, 2, 30, 1, 0, 0, 0, d + L"\\o.mp4");
-    CHECK(!Encode(&o, ToolSettings(), d, Record));
+    CHECK(!Encode(&o, ToolSettings(), g_tools, Record));
     CHECK(ReportHas(L"偶数"));
     CHECK(g_fetched == 0);
     RemoveTree(d);
@@ -734,7 +737,7 @@ static void TestEncodeMissingTools() {
     std::wstring d = TempDir(L"no tools");
     OUTPUT_INFO o = FakeInfo(64, 64, 2, 30, 1, 0, 0, 0, d + L"\\o.mp4");
     Settings s;
-    CHECK(!Encode(&o, s, d, Record));
+    CHECK(!Encode(&o, s, d, Record));  // a plugin folder with no celv2 subfolder and no tools
     CHECK(ReportHas(L"celv2enc.exe"));
     CHECK(!g_reports.empty() && g_reports[0].second);
     RemoveTree(d);
@@ -746,7 +749,7 @@ static void TestEncodeVideoOnly() {
     std::wstring out = d + L"\\動画 1.mp4";
     OUTPUT_INFO o = FakeInfo(64, 64, 10, 30000, 1001, 0, 0, 0, out);
     FakeLog log;
-    CHECK(Encode(&o, ToolSettings(), d, Record, &log));
+    CHECK(Encode(&o, ToolSettings(), g_tools, Record, &log));
     CHECK(g_reports.empty());
     CHECK(log.Has(L"--progress"));  // the celv2enc command line
     CHECK(log.Has(L"speed:"));      // celv2enc's own output
@@ -761,16 +764,18 @@ static void TestEncodeVideoOnly() {
     RemoveTree(d);
 }
 
-// 詳細設定 reach the real celv2enc: --psnr makes it print its PSNR, which the log shows.
+// 詳細設定 and the extra options reach the real celv2enc: --psnr (an extra option) makes it print its PSNR, which the
+// log shows; the GUI's --workers auto stays when 場面ごとの並列 is not set, --priority below gives way to normal.
 static void TestEncodeAdvanced() {
     if (!HaveTools("TestEncodeAdvanced")) return;
     std::wstring d = TempDir(L"advanced");
     OUTPUT_INFO o = FakeInfo(64, 64, 6, 30, 1, 0, 0, 0, d + L"\\o.mp4");
     Settings s = ToolSettings();
-    s.advanced = { { L"psnr", L"1" }, { L"bframes", L"3" }, { L"cdef", L"0" } };
+    s.advanced = { { L"priority", L"normal" }, { L"bframes", L"3" }, { L"cdef", L"0" } };
+    s.extra = L"--psnr";
     FakeLog log;
-    CHECK(Encode(&o, s, d, Record, &log));
-    CHECK(log.Has(L"--bframes 3 --cdef 0 --psnr"));
+    CHECK(Encode(&o, s, g_tools, Record, &log));
+    CHECK(log.Has(L"--workers auto --bframes 3 --cdef 0 --priority normal --psnr"));
     CHECK(log.Has(L"psnr: "));
     CHECK(IsMp4(d + L"\\o.mp4"));
     RemoveTree(d);
@@ -782,7 +787,7 @@ static void TestEncodeTwiceSamePath() {
     std::wstring out = d + L"\\o.mp4";
     for (int i = 0; i < 2; i++) {
         OUTPUT_INFO o = FakeInfo(64, 64, 4, 24, 1, 0, 0, 0, out);
-        CHECK(Encode(&o, ToolSettings(), d, Record));
+        CHECK(Encode(&o, ToolSettings(), g_tools, Record));
         CHECK(IsMp4(out));
     }
     CHECK(NoTempLeft(d));
@@ -797,7 +802,7 @@ static void TestEncodeHeAacV2() {
     Settings s = ToolSettings();
     s.aacKind = AacKind::HEv2;
     s.audioKbps = 32;
-    CHECK(Encode(&o, s, d, Record));
+    CHECK(Encode(&o, s, g_tools, Record));
     CHECK(g_reports.empty());
     std::string a = ProbeAudio(d + L"\\o.mp4");
     if (a.empty()) std::printf("skip: ffprobe check of TestEncodeHeAacV2 (no ffprobe on PATH)\n");
@@ -813,7 +818,7 @@ static void TestEncodeAudio48k() {
     std::wstring out = d + L"\\o.mp4";
     OUTPUT_INFO o = FakeInfo(64, 64, 30, 30, 1, 48000, 2, 48000, out);
     FakeLog log;
-    CHECK(Encode(&o, ToolSettings(), d, Record, &log));
+    CHECK(Encode(&o, ToolSettings(), g_tools, Record, &log));
     CHECK(g_reports.empty());
     CHECK(log.Has(L"音声を MP4 に入れました"));
     CHECK(IsMp4(out));
@@ -840,7 +845,7 @@ static void TestEncodeAudio32k() {
     if (!HaveTools("TestEncodeAudio32k")) return;
     std::wstring d = TempDir(L"32k");
     OUTPUT_INFO o = FakeInfo(64, 64, 4, 30, 1, 32000, 2, 4000, d + L"\\o.mp4");
-    CHECK(Encode(&o, ToolSettings(), d, Record));
+    CHECK(Encode(&o, ToolSettings(), g_tools, Record));
     CHECK(ReportHas(L"32000 Hz"));
     CHECK(IsMp4(d + L"\\o.mp4"));
     CHECK(NoTempLeft(d));
@@ -853,7 +858,7 @@ static void TestEncodeAbort() {
     OUTPUT_INFO o = FakeInfo(64, 64, 10, 30, 1, 48000, 2, 16000, d + L"\\o.mp4");
     g_abortAt = 3;
     FakeLog log;
-    CHECK(!Encode(&o, ToolSettings(), d, Record, &log));
+    CHECK(!Encode(&o, ToolSettings(), g_tools, Record, &log));
     CHECK(log.LastStarts(L"中止"));
     CHECK(g_reports.empty());
     CHECK_EQ(g_fetched, 3);
@@ -871,7 +876,7 @@ static void TestEncodeBadExtra() {
     OUTPUT_INFO o = FakeInfo(1920, 1080, 60, 30, 1, 0, 0, 0, d + L"\\o.mp4");
     ULONGLONG t0 = GetTickCount64();
     FakeLog log;
-    CHECK(!Encode(&o, s, d, Record, &log));
+    CHECK(!Encode(&o, s, g_tools, Record, &log));
     CHECK(GetTickCount64() - t0 < 8000);
     CHECK(ReportHas(L"unknown option --bogus"));
     CHECK(log.Has(L"エラー: celv2enc が失敗しました"));
@@ -886,7 +891,7 @@ static void TestEncodeAbortWhileFlushing() {
     std::wstring d = TempDir(L"abort flush");
     OUTPUT_INFO o = FakeInfo(64, 64, 8, 30, 1, 0, 0, 0, d + L"\\o.mp4");
     g_abortAt = 8;  // true from the moment the last frame has been handed over
-    CHECK(!Encode(&o, ToolSettings(), d, Record));
+    CHECK(!Encode(&o, ToolSettings(), g_tools, Record));
     CHECK(g_reports.empty());
     CHECK_EQ(g_fetched, 8);
     CHECK(!Exists(d + L"\\o.mp4"));
@@ -905,7 +910,7 @@ static void TestEncodeThrows() {
     OUTPUT_INFO o = FakeInfo(64, 64, 4, 30, 1, 0, 0, 0, d + L"\\o.mp4");
     o.func_get_video = ThrowingVideo;
     bool escaped = false, ok = true;
-    try { ok = Encode(&o, ToolSettings(), d, Record); } catch (...) { escaped = true; }
+    try { ok = Encode(&o, ToolSettings(), g_tools, Record); } catch (...) { escaped = true; }
     CHECK(!escaped);
     CHECK(!ok);
     CHECK(!g_reports.empty() && g_reports[0].second);
@@ -988,7 +993,7 @@ static void TestAddAudioLayouts() {
     if (!HaveTools("TestAddAudioLayouts")) return;
     std::wstring d = TempDir(L"音声 layouts"), m4a = d + L"\\a.m4a", err;
     OUTPUT_INFO o = FakeInfo(64, 64, 10, 30, 1, 0, 0, 0, d + L"\\v.mp4");
-    CHECK(Encode(&o, ToolSettings(), d, Record));
+    CHECK(Encode(&o, ToolSettings(), g_tools, Record));
     const std::string v = ReadFileBytes(d + L"\\v.mp4");
     {
         AacWriter w;  // 5 s
@@ -1052,7 +1057,7 @@ static void TestEncodeAudioFails() {
     OUTPUT_INFO o = FakeInfo(64, 64, 10, 30, 1, 48000, 2, 16000, out);
     ReadOnlyAfterMux log;
     log.file = out;
-    CHECK(Encode(&o, ToolSettings(), d, Record, &log));
+    CHECK(Encode(&o, ToolSettings(), g_tools, Record, &log));
     CHECK(log.Has(L"Wrote "));
     CHECK_EQ(g_reports.size(), size_t(1));
     CHECK(!g_reports.empty() && !g_reports[0].second && g_reports[0].first.find(kept) != std::wstring::npos);
@@ -1073,7 +1078,7 @@ static void TestEncodePathTooLong() {
     std::wstring out = d + L"\\" + std::wstring(MAX_PATH - 40 - d.size(), L'x') + L"\\o.mp4";
     CHECK(out.size() < MAX_PATH);  // the output itself fits; .celv2-<32 hex>.ivf next to it does not
     OUTPUT_INFO o = FakeInfo(64, 64, 2, 30, 1, 0, 0, 0, out);
-    CHECK(!Encode(&o, ToolSettings(), d, Record));
+    CHECK(!Encode(&o, ToolSettings(), g_tools, Record));
     CHECK(ReportHas(L"長すぎ"));
     CHECK(!g_reports.empty() && g_reports[0].second);
     CHECK_EQ(g_fetched, 0);

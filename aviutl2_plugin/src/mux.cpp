@@ -31,15 +31,13 @@ struct FileCloser { void operator()(FILE* f) const { fclose(f); } };
 using File = std::unique_ptr<FILE, FileCloser>;
 }  // namespace
 
-std::vector<std::wstring> ToolFolders(const std::wstring& configured, const std::wstring& dll) {
-    std::vector<std::wstring> r;
-    if (!dll.empty()) r = { dll + L"\\celv2", dll };
-    if (!configured.empty()) r.push_back(configured);
-    return r;
+std::vector<std::wstring> ToolFolders(const std::wstring& dll) {
+    if (dll.empty()) return {};
+    return { dll + L"\\celv2", dll };
 }
 
-Tools FindTools(const std::wstring& configured, const std::wstring& dll) {
-    for (const std::wstring& f : ToolFolders(configured, dll)) {
+Tools FindTools(const std::wstring& dll) {
+    for (const std::wstring& f : ToolFolders(dll)) {
         Tools t{ InFolder(f, L"celv2enc.exe"), InFolder(f, L"av2_mux.exe") };
         if (!t.celv2enc.empty() && !t.av2mux.empty()) return t;
     }

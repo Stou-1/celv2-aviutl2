@@ -12,11 +12,10 @@ enum class Quality { High, Standard, Small };
 enum class Tune { None, Animation, Film, Still };
 
 struct Settings {
-    std::wstring folder;  // the CelV2 GUI folder (celv2enc.exe, av2_mux.exe); empty = not set
     Quality quality = Quality::Standard;
     std::wstring device;  // --device value; empty = auto
     Tune tune = Tune::None;
-    bool maxEffort = false;  // --preset max: speed ignored for quality and size (the GUI's "とても遅いが最高画質")
+    bool maxEffort = false;  // --preset max: speed ignored for size, qindex kept (the GUI's 速度 "とても遅い（小さく）")
     std::wstring extra;   // extra celv2enc options, appended last so that they win over the presets
     bool showLog = true;  // the information window while an output runs
     AacKind aacKind = AacKind::LC;  // with audioKbps, one of AacChoices() (aac.h)
@@ -25,9 +24,8 @@ struct Settings {
     std::map<std::wstring, std::wstring> advanced;
 };
 
-// The celv2enc options of the 詳細設定 dialog: all but those the plugin decides itself (-i, -o, --colour, --range,
-// --progress, and --device / --tune / --preset from the settings dialog) and those that cannot work in it
-// (--frames stops early, --pass / --stats / --target-size need two runs, --recon, HDR's --mdcv / --cll, --list-devices).
+// The celv2enc options of the 詳細設定 dialog: the CelV2 GUI's 詳細設定 rows that apply to the plugin, with the GUI's
+// names and tabs (gui/CelV2.Ui/AdvancedDialog.cs). Every other celv2enc option goes in the extra options.
 enum class OptKind {
     Switch,     // "1" passes the bare option (--psnr)
     OnOff,      // "1" / "0"

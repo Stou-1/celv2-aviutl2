@@ -8,12 +8,12 @@ namespace celv2 {
 
 struct Tools { std::wstring celv2enc, av2mux; };  // both empty = not found
 
-// The folders FindTools looks in, in order: the plugin's "celv2" subfolder (where the package puts them), the
-// plugin's folder, then the configured folder (never PATH, so no stale copy is picked up).
-std::vector<std::wstring> ToolFolders(const std::wstring& configuredFolder, const std::wstring& dllFolder);
+// The folders FindTools looks in, in order: the plugin's "celv2" subfolder (where the package puts them), then the
+// plugin's folder (never PATH or another CelV2, so the bundled encoder is the one used).
+std::vector<std::wstring> ToolFolders(const std::wstring& dllFolder);
 
 // celv2enc.exe and av2_mux.exe from the first of ToolFolders that has both, so they never come from two versions.
-Tools FindTools(const std::wstring& configuredFolder, const std::wstring& dllFolder);
+Tools FindTools(const std::wstring& dllFolder);
 
 // Strips the IVF file header (its length is the u16 at offset 6) and each 12-byte frame header
 // (u32 size + u64 pts). celv2enc stores the frame rate at offset 16 and the time scale at 20.

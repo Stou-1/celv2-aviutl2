@@ -146,11 +146,10 @@ bool EncodeBody(OUTPUT_INFO* oip, const Settings& s, const std::wstring& dllFold
                L"）を偶数にしてください。CelV2 は 4:2:0 で符号化するため、奇数の大きさは出力できません。", true);
         return false;
     }
-    Tools tools = FindTools(s.folder, dllFolder);
+    Tools tools = FindTools(dllFolder);
     if (tools.celv2enc.empty()) {
         std::wstring where;
-        for (const std::wstring& f : ToolFolders(s.folder, dllFolder)) where += L"\n  " + f;
-        if (s.folder.empty()) where += L"\n  （設定の CelV2 のフォルダは空欄）";
+        for (const std::wstring& f : ToolFolders(dllFolder)) where += L"\n  " + f;
         report(L"celv2enc.exe と av2_mux.exe が見つかりません（2 つが同じフォルダにある必要があります）。\n探した場所（この順）:" +
                where + L"\nzip の celv2 フォルダごと Plugin フォルダに入れてください。", true);
         return false;
