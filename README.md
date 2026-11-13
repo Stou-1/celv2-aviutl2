@@ -6,19 +6,26 @@ AviUtl ExEdit2（AviUtl2）のタイムラインを、[CelV2](https://github.com
 
 ## ビルド
 
-Windows 10 / 11 x64、Visual Studio 18 Community（MSVC）、PowerShell。
+Windows 10 / 11 x64、Visual Studio 2026 の C++ x64 ツール（MSVC。vswhere で探します。`CELV2_VS` でフォルダを指定できます）、PowerShell。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Tools] [-Test] [-Package] [-Celv2Src <dir>] [-AvmRoot <dir>] [-Av2Tools <dir>]
+powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Tools -Celv2Src <dir>] [-Test] [-Package] [-DryRun] [-AvmRoot <dir>] [-Av2Tools <dir>]
 ```
 
 - 引数なし：`aviutl2_plugin\bin\` に `celv2.auo2`、テスト用の `celv2_test.auo2`、`tests.exe`、`host.exe` を作ります。
 - `-Tools`：同梱する `celv2enc.exe` と `av2_mux.exe` を静的 CRT（/MT）で作り、`aviutl2_plugin\bin\celv2\` に置きます。
-  - `-Celv2Src`：CelV2 の git の作業ツリー（その HEAD を使います）。配布 zip は Stou-1/celv2 の v0.3.0 から作りました。
+  - `-Celv2Src`（`-Tools` では必須）：CelV2 の git の作業ツリー（その HEAD を使います）。配布 zip の celv2enc は
+    Stou-1/celv2 の v0.3.0 の clone から作りました（`celv2\celv2enc.version.txt` にその commit があります）。
   - `-AvmRoot`：AVM v1.0.0。`-Av2Tools`：av2-tools（ffbcb39 に `aviutl2_plugin\third_party\av2-tools` の 2 つの patch を当てます）。
   - NASM と LLVM（clang-cl）が要ります。
+  - GPU の経路には Vulkan のヘッダと `slangc` が要ります（LunarG の Vulkan SDK。`VULKAN_SDK` か PATH で見つけます）。
+    見つからないと CelV2 は Vulkan なしで構成されるので、スクリプトはそこで止まります。
+  - av2-tools は CLI11、spdlog、nlohmann/json を CMake の FetchContent で取ります。`-Av2Tools` のフォルダを一度
+    `cmake -S . -B _build` で構成してあれば（`_build\_deps` にソースがあれば）それを使い、ダウンロードしません。
+    なければ構成のときにダウンロードします（ネットにつながっていること）。
 - `-Test`：`tests.exe` を `bin\celv2\` の道具で走らせます（最後に `0 failures`）。
 - `-Package`：`aviutl2_plugin\dist\CelV2-AviUtl2-<日付>.zip` を作ります。
+- `-DryRun`：引数と見つけた道具（Visual Studio、`-Celv2Src` の HEAD、`_deps` の有無）を表示して、何も作らずに終わります。
 
 ## ライセンス
 

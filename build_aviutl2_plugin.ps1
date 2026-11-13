@@ -1,5 +1,5 @@
-﻿# AviUtl2 出力プラグイン（CelV2）のビルドと配布 zip 作り。MSVC（VS 18 Community）。
-# 使い方: powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Tools] [-Test] [-Package]
+﻿# AviUtl2 出力プラグイン（CelV2）のビルドと配布 zip 作り。MSVC（vswhere で探す。CELV2_VS で指定可）。
+# 使い方: powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Tools -Celv2Src <dir>] [-Test] [-Package] [-DryRun]
 #   既定        : aviutl2_plugin\bin\ に celv2.auo2（配布用）、celv2_test.auo2（host.exe 用: 環境変数 CELV2_AVIUTL2_INI
 #                 の ini を使う）、tests.exe、host.exe を作る
 #   -Tools      : 同梱する celv2enc.exe と av2_mux.exe を静的 CRT（/MT）で作り直し、aviutl2_plugin\bin\celv2\ に置く
@@ -7,9 +7,10 @@
 #   -Test       : tests.exe を bin\celv2\ の celv2enc / av2_mux で走らせる（-Tools を一度も走らせていなければ、
 #                 オプション名の照合に -Celv2Src の作業ツリーを読むだけ使う。それもなければ SKIP と出す）
 #   -Package    : aviutl2_plugin\dist\CelV2-AviUtl2-<日付>.zip を作る
+#   -DryRun     : 引数と見つけた道具（VS、-Celv2Src の HEAD、av2-tools の _deps）を表示して、何も作らずに終わる
 param(
-    [switch]$Tools, [switch]$Test, [switch]$Package,
-    [string]$Celv2Src = "$HOME\gav2-chunks",      # celv2enc: この git の HEAD を使う
+    [switch]$Tools, [switch]$Test, [switch]$Package, [switch]$DryRun,
+    [string]$Celv2Src,                           # celv2enc: この git の HEAD を使う（-Tools では必須）
     [string]$AvmRoot = "$HOME\avm",              # AVM v1.0.0（git 管理のファイルと作業ツリーの変更）
     [string]$Av2Tools = "$HOME\av2-tools",       # av2-tools: ffbcb39 + aviutl2_plugin\third_party\av2-tools の 2 つの patch
     [string]$BuildDir = "$env:TEMP\celv2-aviutl2-build")
@@ -20,8 +21,31 @@ $toolsOut = Join-Path $bin 'celv2'
 function Fail($m) { Write-Host "build_aviutl2_plugin: $m"; exit 1 }
 function Run([string]$what) { if ($LASTEXITCODE) { Fail "$what failed ($LASTEXITCODE)" } }
 
-$vs = 'C:\Program Files\Microsoft Visual Studio\18\Community'
+if ($Tools) {
+    if (-not $Celv2Src) { Fail '-Tools needs -Celv2Src <a git work tree of CelV2> (its HEAD is built)' }
+    if (-not (Test-Path (Join-Path $Celv2Src 'src\main.cpp'))) { Fail "-Celv2Src $Celv2Src has no src\main.cpp" }
+    if (-not (Test-Path (Join-Path $AvmRoot 'av2\av2.cmake'))) { Fail "-AvmRoot $AvmRoot is not an AVM tree" }
+    if (-not (Test-Path (Join-Path $Av2Tools 'CMakeLists.txt'))) { Fail "-Av2Tools $Av2Tools is not an av2-tools tree" }
+}
+# FetchContent sources from an earlier configure of -Av2Tools (its _build\_deps) are used offline; without them CMake downloads.
+$deps = (Join-Path $Av2Tools '_build\_deps').Replace('\', '/')
+$haveDeps = @('cli11', 'spdlog', 'nlohmann_json' | Where-Object { Test-Path "$deps/$_-src" }).Count -eq 3
+
+# Visual Studio: $env:CELV2_VS, else the newest install with the C++ x64 tools (as CelV2's scripts\env.ps1).
 $env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
+$vs = if ($env:CELV2_VS) { $env:CELV2_VS } else {
+    vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+}
+if (-not $vs -or -not (Test-Path "$vs\VC\Auxiliary\Build\vcvars64.bat")) { Fail 'Visual Studio with the C++ x64 tools not found (set CELV2_VS to its folder)' }
+if ($DryRun) {
+    Write-Host "build_aviutl2_plugin: dry run: Tools=$Tools Test=$Test Package=$Package"
+    Write-Host "  VS        $vs"
+    if ($Celv2Src) { Write-Host "  Celv2Src  $Celv2Src (HEAD $(git -C $Celv2Src rev-parse --short HEAD))" } else { Write-Host '  Celv2Src  (none)' }
+    Write-Host "  AvmRoot   $AvmRoot"
+    Write-Host ("  Av2Tools  $Av2Tools (" + $(if ($haveDeps) { "offline: FetchContent sources in $deps" } else { 'no _build\_deps: CMake downloads CLI11, spdlog, nlohmann/json' }) + ')')
+    Write-Host "  BuildDir  $BuildDir"
+    exit 0
+}
 cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] } }
 $env:PATH = "$env:LOCALAPPDATA\bin\NASM;$env:ProgramFiles\LLVM\bin;$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;$env:ProgramFiles\Git\usr\bin;$env:ProgramFiles\Git\bin;$env:PATH"
 New-Item -ItemType Directory -Force $BuildDir, $bin, $toolsOut | Out-Null
@@ -65,6 +89,14 @@ if ($Tools) {
     if (Test-Path $cBld) { Remove-Item -Recurse -Force $cBld }
     cmake -C "$BuildDir\celv2-init.cmake" -S $cSrc -B $cBld -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
         "-DAVM_ROOT=$avmSrc" "-DAVM_LIB_BUILD=$avmBld"; Run 'celv2 configure'
+    # Without the Vulkan headers or slangc CelV2 configures with no GPU path (CELV2_VULKAN OFF) and says so only in a
+    # STATUS line. CELV2_VULKAN is a plain variable, so check the two cache entries cmake\vulkan.cmake turns it on with.
+    $cache = Get-Content "$cBld\CMakeCache.txt"
+    foreach ($k in 'CELV2_VK_INCLUDE', 'CELV2_SLANGC') {
+        if (-not ($cache | Where-Object { $_ -match "^${k}:\w+=(.+)$" -and $matches[1] -notmatch 'NOTFOUND$' })) {
+            Fail "celv2 configured without Vulkan ($k not found, so CELV2_VULKAN is OFF): install the Vulkan headers and slangc (LunarG Vulkan SDK)"
+        }
+    }
     cmake --build $cBld --target celv2enc --parallel $env:NUMBER_OF_PROCESSORS; Run 'celv2enc build'
     Copy-Item "$cBld\celv2enc.exe" $toolsOut -Force
     Set-Content -Encoding ascii (Join-Path $toolsOut 'celv2enc.version.txt') "celv2 $rev"
@@ -78,12 +110,11 @@ if ($Tools) {
     Push-Location $aSrc
     foreach ($p in 'av2-tools-celv2.patch', 'av2-tools-lr-fix.patch') { git apply (Join-Path $root "third_party\av2-tools\$p"); Run "git apply $p" }
     Pop-Location
-    $deps = (Join-Path $Av2Tools '_build\_deps').Replace('\', '/')  # FetchContent sources already on disk: no download
-    InitCache "$BuildDir\av2-init.cmake" $aSrc @('set(FETCHCONTENT_FULLY_DISCONNECTED ON CACHE BOOL "")',
+    $offline = if ($haveDeps) { @('set(FETCHCONTENT_FULLY_DISCONNECTED ON CACHE BOOL "")',
         "set(FETCHCONTENT_SOURCE_DIR_CLI11 `"$deps/cli11-src`" CACHE PATH `"`")",
         "set(FETCHCONTENT_SOURCE_DIR_SPDLOG `"$deps/spdlog-src`" CACHE PATH `"`")",
-        "set(FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON `"$deps/nlohmann_json-src`" CACHE PATH `"`")",
-        'set(BUILD_TESTS OFF CACHE BOOL "")')
+        "set(FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON `"$deps/nlohmann_json-src`" CACHE PATH `"`")") } else { @() }
+    InitCache "$BuildDir\av2-init.cmake" $aSrc (@($offline) + 'set(BUILD_TESTS OFF CACHE BOOL "")')
     if (Test-Path $aBld) { Remove-Item -Recurse -Force $aBld }
     cmake -C "$BuildDir\av2-init.cmake" -S $aSrc -B $aBld -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl; Run 'av2-tools configure'
     cmake --build $aBld --target av2_mux --parallel $env:NUMBER_OF_PROCESSORS; Run 'av2_mux build'
@@ -118,7 +149,7 @@ if ($Test) {
     # tests.exe <celv2 source root, for its option list> <tools folder>. Without a -Tools run, the celv2 work tree
     # (read only); without either, TestOptionNamesExist prints SKIP.
     $cSrc = Join-Path $BuildDir 'celv2src'
-    if (-not (Test-Path "$cSrc\src\main.cpp")) { $cSrc = $Celv2Src }
+    if (-not (Test-Path "$cSrc\src\main.cpp")) { $cSrc = if ($Celv2Src) { $Celv2Src } else { Join-Path $BuildDir 'no-celv2-source' } }
     & (Join-Path $bin 'tests.exe') $cSrc $toolsOut; Run 'tests'
 }
 

@@ -9,7 +9,6 @@ text is in licenses\, copied from the source tree that was built.
 AVM (AV2 reference software, v1.0.0, https://gitlab.com/AOMediaCodec/avm)
   BSD 3-Clause Clear License and the Alliance for Open Media Patent License 1.0:
   third_party\avm\LICENSE and third_party\avm\PATENTS.
-  Built with one local build-file change (MSVC compiles avm_dsp/x86/highbd_variance_avx2.c at /O1).
 
 Libraries that AVM's encoder side links (its TFLite-based partition models):
   TensorFlow Lite (v2.17, from AVM's third_party)  Apache License 2.0   licenses\tensorflow-lite.txt
