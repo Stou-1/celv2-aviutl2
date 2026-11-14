@@ -224,7 +224,8 @@ double ParseTargetSizeMB(const std::wstring& text) {
     wchar_t* end = nullptr;
     double d = wcstod(v.c_str(), &end);
     if (end == v.c_str() || *end || !(d >= 0 && d <= 100000)) return -1;
-    return std::round(d * 10) / 10;
+    const double r = std::round(d * 10) / 10;
+    return d > 0 && r == 0 ? -1 : r;  // under 0.05 would turn it off unasked
 }
 
 std::wstring MbText(double mb) {

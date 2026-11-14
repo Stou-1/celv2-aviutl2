@@ -22,7 +22,11 @@ constexpr DWORD kPa64 = MAKEFOURCC('P', 'A', '6', '4');
 
 struct TempFiles {
     std::vector<std::wstring> paths;
-    ~TempFiles() { for (auto& p : paths) DeleteFileW(p.c_str()); }
+    HANDLE hold = INVALID_HANDLE_VALUE;  // one of them kept open: RemoveStaleTemps then sees the run as going
+    ~TempFiles() {
+        if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
+        for (auto& p : paths) DeleteFileW(p.c_str());
+    }
 };
 
 std::wstring Widen(const std::string& utf8) {
@@ -307,9 +311,14 @@ bool EncodeBody(OUTPUT_INFO* oip, const Settings& s, const std::wstring& dllFold
         return true;
     }
 
-    // サイズ指定, as the GUI's EncodeJob.EncodeToSize: pass 1, the audio, then pass 2 at the video's budget. Over the
-    // target (celv2enc's exit 3, or the MP4) the budget goes down (RetryBudget) and pass 2 runs again, 3 times at most.
-    // AviUtl2 renders the timeline once for each run.
+    // サイズ指定, as the GUI's EncodeJob.EncodeToSize: pass 1, the audio, then pass 2 at the video's budget. The MP4 is
+    // measured (after celv2enc's exit 3 too); over the target, the budget goes down (RetryBudget) and pass 2 runs again,
+    // 3 times at most.
+    // AviUtl2 renders the timeline once for each run. No tool has a file of the run open between the runs, so the stats
+    // file is held open from here to the end (shared: celv2enc writes and reads it), or another export into the same
+    // folder could take this run's files for an old run's.
+    temps.hold = CreateFileW(stats.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                             CREATE_ALWAYS, 0, nullptr);
     {
         const std::wstring stage = L"下調べ（1 回目）";
         if (log) log->Line(stage);
@@ -328,10 +337,19 @@ bool EncodeBody(OUTPUT_INFO* oip, const Settings& s, const std::wstring& dllFold
         return false;
     }
     long long budget = target - audioBytes - ContainerBytes(oip->n), last = 0;
-    const long long coarsest = CoarsestBytes(ReadText(stats));
-    if (coarsest > budget) {  // pass 2 would only find it out at the end
+    if (budget <= 0) {
+        report(L"指定サイズが小さすぎます: 音声（" + std::to_wstring(audioBytes) + L" バイト）と MP4 自体の入れ物（約 " +
+               std::to_wstring(ContainerBytes(oip->n)) + L" バイト）だけで指定の " + std::to_wstring(target) +
+               L" バイトに達し、映像に使える分が残りません。指定サイズを大きくしてください。", true);
+        return false;
+    }
+    // The coarsest video less the IVF's own headers (32 + 12 a frame) against all but the audio: the MP4 holds at least
+    // that payload and the whole m4a (its boxes only add), so only this is surely too big. ContainerBytes, a guess on
+    // the safe side, is left to pass 2, whose MP4 is measured.
+    const long long coarsest = CoarsestBytes(ReadText(stats)) - 32 - 12LL * oip->n;
+    if (coarsest > target - audioBytes) {  // pass 2 would only find it out at the end
         report(L"指定サイズに収まりません: いちばん粗い画質（qindex 255）でも映像が約 " + Fixed(coarsest / 1e6, 2) +
-               L" MB になる見込みで、映像に使える " + Fixed(budget / 1e6, 2) +
+               L" MB になる見込みで、映像に使える " + Fixed((target - audioBytes) / 1e6, 2) +
                L" MB を超えます。指定サイズを大きくするか、動画を短くしてください。", true);
         return false;
     }
@@ -347,34 +365,30 @@ bool EncodeBody(OUTPUT_INFO* oip, const Settings& s, const std::wstring& dllFold
         const std::wstring tail = enc.Tail(4);
         const bool over = code == 3 && tail.find(L"over --target-size") != std::wstring::npos;
         if (code != 0 && !over) { report(Failure(L"celv2enc", code, enc), true); return false; }
+        // Over the budget is not yet over the target (the budget counts ContainerBytes, a guess on the safe side): the MP4
+        // is made and measured either way.
         const long long video = FileBytes(ivf);
+        if (!mux()) return false;
+        last = FileBytes(out);
+        if (last <= target) {
+            if (log)
+                log->Line(L"サイズ指定: " + Fixed(last / 1e6, 2) + L" MB（指定の " + Fixed(100.0 * last / target, 1) +
+                          L"%）、映像 " + std::to_wstring(video) + L" バイト、音声 " + std::to_wstring(audioBytes) +
+                          L" バイト、MP4 " + std::to_wstring(last) + L" バイト");
+            if (!warning.empty()) report(warning, false);
+            return true;
+        }
+        DeleteFileW(out.c_str());
         if (over && tail.find(L"even at qindex 255") != std::wstring::npos) {
             report(L"指定サイズに収まりませんでした: いちばん粗い画質（qindex 255）でも映像が " + std::to_wstring(video) +
-                   L" バイトになり、予算の " + std::to_wstring(budget) + L" バイトを超えます。", true);
+                   L" バイト、MP4 が " + std::to_wstring(last) + L" バイトになり、指定の " + std::to_wstring(target) +
+                   L" バイトを超えます。", true);
             return false;
         }
-        long long overBy;
-        if (over && video + audioBytes + ContainerBytes(oip->n) > target) {  // over even with the MP4's boxes counted
-            last = video + audioBytes;
-            overBy = video - budget;
-        } else {
-            if (!mux()) return false;
-            last = FileBytes(out);
-            if (last <= target) {
-                if (log)
-                    log->Line(L"サイズ指定: " + Fixed(last / 1e6, 2) + L" MB（指定の " + Fixed(100.0 * last / target, 1) +
-                              L"%）、映像 " + std::to_wstring(video) + L" バイト、音声 " + std::to_wstring(audioBytes) +
-                              L" バイト、MP4 " + std::to_wstring(last) + L" バイト");
-                if (!warning.empty()) report(warning, false);
-                return true;
-            }
-            overBy = last - target;
-            DeleteFileW(out.c_str());
-        }
-        budget = RetryBudget(budget, overBy);
+        budget = RetryBudget(budget, over ? video - budget : last - target);  // celv2enc's excess when it has one, as the GUI
     }
-    report(L"指定サイズに収まりませんでした（最後: " + std::to_wstring(last) + L" バイト、指定 " + std::to_wstring(target) +
-           L" バイト）。", true);
+    report(L"指定サイズに収まりませんでした（最後の MP4: " + std::to_wstring(last) + L" バイト、指定 " +
+           std::to_wstring(target) + L" バイト）。", true);
     return false;
 }
 }  // namespace

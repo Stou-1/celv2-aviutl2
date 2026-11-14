@@ -98,7 +98,7 @@ INT_PTR CALLBACK Proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 case IDOK: {
                     const double mb = ParseTargetSizeMB(GetText(dlg, IDC_TARGETSIZE));
                     if (mb < 0) {
-                        MessageBoxW(dlg, L"サイズ指定には 0〜100000 の数（MB）を入れてください（0 = オフ）。", L"CelV2 (AV2)",
+                        MessageBoxW(dlg, L"サイズ指定には 0（オフ）か 0.1〜100000 の数（MB、0.1 MB 単位）を入れてください。", L"CelV2 (AV2)",
                                     MB_OK | MB_ICONWARNING);
                         SetFocus(GetDlgItem(dlg, IDC_TARGETSIZE));
                         return TRUE;

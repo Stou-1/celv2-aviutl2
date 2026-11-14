@@ -78,7 +78,8 @@ long long RetryBudget(long long budget, long long over);
 // CommandLineToArgvW's rules ("" quotes a value with spaces); blank text gives no arguments.
 std::vector<std::wstring> SplitArgs(const std::wstring& text);
 
-// サイズ指定 as typed in the dialog: 0..100000 MB to 0.1 MB (the GUI's control); "" = 0; -1 when not such a number.
+// サイズ指定 as typed in the dialog: 0..100000 MB to 0.1 MB (the GUI's control); "" = 0; -1 when not such a number
+// or a positive one under 0.05 (it would round to 0 = off). LoadSettings takes -1 as 0 (off).
 double ParseTargetSizeMB(const std::wstring& text);
 std::wstring MbText(double mb);  // "12.5", "700"
 

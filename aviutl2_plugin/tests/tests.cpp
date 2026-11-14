@@ -212,7 +212,9 @@ static void TestSizeHelpers() {
     CHECK_EQ(ParseTargetSizeMB(L""), 0.0);
     CHECK_EQ(ParseTargetSizeMB(L" 12.5 "), 12.5);
     CHECK_EQ(ParseTargetSizeMB(L"700"), 700.0);
-    CHECK_EQ(ParseTargetSizeMB(L"0.04"), 0.0);  // 0.1 MB steps, as the GUI's control
+    CHECK_EQ(ParseTargetSizeMB(L"0.05"), 0.1);   // 0.1 MB steps, as the GUI's control
+    CHECK_EQ(ParseTargetSizeMB(L"0.04"), -1.0);  // would round to 0 = off: not taken
+    CHECK_EQ(ParseTargetSizeMB(L"0"), 0.0);
     CHECK_EQ(ParseTargetSizeMB(L"-1"), -1.0);
     CHECK_EQ(ParseTargetSizeMB(L"100001"), -1.0);
     CHECK_EQ(ParseTargetSizeMB(L"12MB"), -1.0);
@@ -334,6 +336,8 @@ static void TestIniRoundTrip() {
     CHECK(SaveSettings(Settings(), ini));  // saving again overwrites
     CHECK(!LoadSettings(ini).maxEffort);
     CHECK_EQ(LoadSettings(ini).targetSizeMB, 0.0);
+    CHECK(WritePrivateProfileStringW(L"celv2", L"TargetSizeMB", L"0.04", ini.c_str()));
+    CHECK_EQ(LoadSettings(ini).targetSizeMB, 0.0);  // under 0.05 in the ini: off, as anything not taken
     RemoveTree(dir);
 }
 
@@ -1022,6 +1026,10 @@ static void TestEncodeTargetSize() {
     const long long budget = LoggedNumber(log, L"--target-size "), m4a = LoggedNumber(log, L"バイト、音声 ");
     CHECK(m4a > 0);
     CHECK_EQ(budget, 100000 - m4a - ContainerBytes(30));
+    // ContainerBytes on the safe side of the real MP4's boxes: MP4 - IVF - m4a.
+    const long long video = LoggedNumber(log, L"%）、映像 ");
+    std::printf("target size: MP4 - IVF - m4a = %lld (ContainerBytes %lld)\n", size - video - m4a, ContainerBytes(30));
+    CHECK(video > 0 && size - video - m4a <= ContainerBytes(30));
     bool pass1 = false, pass2 = false;
     for (auto& st : log.statuses) {
         pass1 |= st.rfind(L"下調べ（1 回目） 符号化 ", 0) == 0;
@@ -1072,8 +1080,8 @@ static void TestEncodeTargetShrinks() {
     RemoveTree(d);
 }
 
-// Too small: stopped before pass 2 with the GUI's message (even qindex 255 cannot fit), or the audio alone is over.
-// Nothing is left, the MP4 included.
+// Too small: stopped before pass 2 when nothing is left for the video after the audio and ContainerBytes, with the
+// GUI's message when even qindex 255 cannot fit, or when the audio alone is over. Nothing is left, the MP4 included.
 static void TestEncodeTargetTooSmall() {
     if (!HaveTools("TestEncodeTargetTooSmall")) return;
     std::wstring d = TempDir(L"too small"), out = d + L"\\o.mp4";
@@ -1082,11 +1090,25 @@ static void TestEncodeTargetTooSmall() {
     s.targetSizeMB = 0.001;  // 1000 bytes: less than the MP4's own boxes
     FakeLog log;
     CHECK(!Encode(&o, s, g_tools, Record, &log));
-    CHECK(ReportHas(L"指定サイズに収まりません: いちばん粗い画質（qindex 255）でも"));
+    CHECK(ReportHas(L"指定サイズが小さすぎます: 音声（0 バイト）と MP4 自体の入れ物（約 1810 バイト）だけで指定の 1000 バイトに達し"));
+    CHECK(!ReportHas(L"-0.00"));
     CHECK(!g_reports.empty() && g_reports[0].second);
     CHECK_EQ(g_fetched, 10);  // pass 1 only
     CHECK(!log.Has(L"本番（2 回目）"));
     CHECK(log.LastStarts(L"失敗"));
+    CHECK(!Exists(out));
+    CHECK(NoTempLeft(d));
+
+    o = FakeInfo(640, 360, 10, 30, 1, 0, 0, 0, out);  // noise: kilobytes a frame even at qindex 255
+    o.func_get_video = NoisyVideo;
+    s.targetSizeMB = 0.002;  // a budget of 190 bytes
+    FakeLog log2;
+    CHECK(!Encode(&o, s, g_tools, Record, &log2));
+    for (auto& r : g_reports) std::printf("report: %s\n", CheckShow(r.first).c_str());
+    CHECK(ReportHas(L"指定サイズに収まりません: いちばん粗い画質（qindex 255）でも"));
+    CHECK(ReportHas(L"MB を超えます。") && !ReportHas(L"使える -"));
+    CHECK_EQ(g_fetched, 10);
+    CHECK(!log2.Has(L"本番（2 回目）"));
     CHECK(!Exists(out));
     CHECK(NoTempLeft(d));
 
@@ -1097,6 +1119,127 @@ static void TestEncodeTargetTooSmall() {
     CHECK_EQ(g_fetched, 30);
     CHECK(!Exists(out));
     CHECK(NoTempLeft(d));
+    RemoveTree(d);
+}
+
+static std::wstring Env(const wchar_t* name) {
+    wchar_t b[1024];
+    DWORD n = GetEnvironmentVariableW(name, b, 1024);
+    return n && n < 1024 ? std::wstring(b, n) : L"";
+}
+// tests.exe copied as celv2enc.exe (TestEncodeTargetStub): the real celv2enc (CELV2_STUB_REAL) with the same arguments,
+// but in pass 2 CELV2_STUB decides: "over" / "over255" run it as one pass at the preset (so the IVF is that of no
+// サイズ指定) and then exit 3 over --target-size (" even at qindex 255" for over255); "overonce" is "over" while the
+// file CELV2_STUB_ONCE is there (and deletes it); "clean" first runs RemoveStaleTemps on the output's folder as
+// another export starting now would.
+static int StubMain(int argc, wchar_t** argv) {
+    V args(argv + 1, argv + argc);
+    const std::wstring mode = Env(L"CELV2_STUB"), real = Env(L"CELV2_STUB_REAL");
+    auto pass = std::find(args.begin(), args.end(), L"--pass");
+    const bool pass2 = pass != args.end() && pass + 1 != args.end() && pass[1] == L"2";
+    bool over = pass2 && (mode == L"over" || mode == L"over255");
+    if (pass2 && mode == L"overonce") over = DeleteFileW(Env(L"CELV2_STUB_ONCE").c_str()) != 0;
+    if (pass2 && mode == L"clean") {
+        auto o = std::find(args.begin(), args.end(), L"-o");
+        FILETIME later;
+        GetSystemTimeAsFileTime(&later);
+        later.dwHighDateTime += 1;  // about 7 minutes on: every file of the run is older
+        if (o != args.end() && o + 1 != args.end()) RemoveStaleTemps(o[1].substr(0, o[1].find_last_of(L'\\')), later);
+    }
+    if (over) args.erase(pass, args.end());  // --pass 2 --stats <file> --target-size <bytes> come last
+    std::wstring cmd = CommandLine(real, args);
+    STARTUPINFOW si = { sizeof si };
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(real.c_str(), &cmd[0], nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) return 99;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 99;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (code || !over) return int(code);
+    std::fprintf(stderr, "celv2enc: over --target-size by 1 bytes%s\n", mode == L"over255" ? " even at qindex 255" : "");
+    std::fflush(stderr);
+    return 3;
+}
+
+// Pass 2 over its budget (exit 3) against the stand-in above, whose MP4 is that of no サイズ指定 (`free`): within the
+// target it is a success, as the budget's ContainerBytes is on the safe side; over at qindex 255 with the MP4 over is
+// the error; over is a retry by the real MP4's excess. And another export's RemoveStaleTemps between the passes takes
+// none of the run's files (the stats file is held open).
+static void TestEncodeTargetStub() {
+    if (!HaveTools("TestEncodeTargetStub")) return;
+    std::wstring d = TempDir(L"target stub"), tools = TempDir(L"stub tools"), out = d + L"\\o.mp4", once = d + L"\\once";
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const Tools real = FindTools(g_tools);
+    CHECK(CopyFileW(self, (tools + L"\\celv2enc.exe").c_str(), FALSE));
+    CHECK(CopyFileW(real.av2mux.c_str(), (tools + L"\\av2_mux.exe").c_str(), FALSE));
+    SetEnvironmentVariableW(L"CELV2_STUB_REAL", real.celv2enc.c_str());
+    SetEnvironmentVariableW(L"CELV2_STUB_ONCE", once.c_str());
+    auto run = [&](const wchar_t* mode, long long target, FakeLog* log, int audioN = 0) {
+        SetEnvironmentVariableW(L"CELV2_STUB", mode);
+        OUTPUT_INFO o = FakeInfo(128, 128, 10, 30, 1, 48000, 2, audioN, out);
+        o.func_get_video = NoisyVideo;
+        Settings s = ToolSettings();
+        s.targetSizeMB = target ? (target + 0.5) / 1e6 : 0;
+        bool ok = Encode(&o, s, tools, Record, log);
+        for (auto& r : g_reports) std::printf("report: %s\n", CheckShow(r.first).c_str());
+        return ok;
+    };
+    FakeLog l0;
+    CHECK(run(L"", 0, &l0));
+    const long long free = SizeOf(out);
+    std::printf("target stub: %lld bytes without サイズ指定\n", free);
+    CHECK(free > 2 * ContainerBytes(10));  // the budget, and room for qindex 255
+
+    FakeLog la;  // over the budget, the MP4 within the target
+    CHECK(run(L"over", free, &la));
+    CHECK(g_reports.empty());
+    CHECK_EQ(SizeOf(out), free);
+    CHECK_EQ(g_fetched, 20);
+    CHECK(!la.Has(L"やり直し"));
+    CHECK(NoTempLeft(d));
+
+    FakeLog lb;  // over at qindex 255 and the MP4 over: the error, no retry
+    CHECK(!run(L"over255", free - 1, &lb));
+    CHECK(ReportHas(L"いちばん粗い画質（qindex 255）でも映像が "));
+    CHECK(ReportHas(L"MP4 が " + std::to_wstring(free) + L" バイトになり、指定の " + std::to_wstring(free - 1) + L" バイト"));
+    CHECK_EQ(g_fetched, 20);
+    CHECK(!Exists(out));
+    CHECK(NoTempLeft(d));
+
+    FakeLog lc;  // over each time: retries (by celv2enc's excess) until the budget is gone, then the last MP4's size
+    CHECK(!run(L"over", free - 1, &lc));
+    CHECK(ReportHas(L"指定サイズに収まりませんでした（最後の MP4: " + std::to_wstring(free) + L" バイト"));
+    CHECK(g_fetched >= 30 && g_fetched <= 50);
+    CHECK(lc.Has(L"本番（2 回目、やり直し 1）"));
+    CHECK(!Exists(out));
+    CHECK(NoTempLeft(d));
+
+    WriteFileBytes(once, "x");
+    FakeLog ld;  // over once: the retry (the real pass 2 at a lower budget) fits
+    CHECK(run(L"overonce", free - 1, &ld));
+    CHECK(g_reports.empty());
+    CHECK(ld.Has(L"本番（2 回目、やり直し 1）"));
+    CHECK(SizeOf(out) <= free - 1);
+    CHECK(!Exists(once));
+    CHECK(NoTempLeft(d));
+
+    FakeLog le;  // another export's clean-up between the passes: the stats and the m4a stay
+    CHECK(run(L"clean", free + 200000, &le, 48000));
+    CHECK(g_reports.empty());
+    CHECK(le.Has(L"音声を MP4 に入れました"));
+    CHECK(SizeOf(out) <= free + 200000);
+    CHECK(NoTempLeft(d));
+
+    SetEnvironmentVariableW(L"CELV2_STUB", nullptr);
+    SetEnvironmentVariableW(L"CELV2_STUB_REAL", nullptr);
+    SetEnvironmentVariableW(L"CELV2_STUB_ONCE", nullptr);
+    RemoveTree(tools);
     RemoveTree(d);
 }
 
@@ -1336,6 +1479,11 @@ static void TestRemoveStaleTemps() {
 
 int wmain(int argc, wchar_t** argv) {
     _setmode(_fileno(stdin), _O_BINARY);
+    {
+        wchar_t self[MAX_PATH];
+        std::wstring me(self, GetModuleFileNameW(nullptr, self, MAX_PATH));
+        if (me.size() >= 13 && _wcsicmp(me.c_str() + me.size() - 13, L"\\celv2enc.exe") == 0) return StubMain(argc, argv);
+    }
     if (argc > 2 && std::wstring(argv[1]).rfind(L"--child-echo", 0) == 0) return ChildMode(argc, argv);
     if (argc > 1 && std::wstring(argv[1]) == L"--show-dialog") {  // a manual check, not a test
         Settings s = LoadSettings(DefaultIniPath());
@@ -1419,6 +1567,7 @@ int wmain(int argc, wchar_t** argv) {
     TestEncodeTargetSize();
     TestEncodeTargetShrinks();
     TestEncodeTargetTooSmall();
+    TestEncodeTargetStub();
     TestEncodeTargetAbort();
     TestAddAudioLayouts();
     TestEncodeAudioFails();
