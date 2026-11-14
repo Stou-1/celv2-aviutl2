@@ -160,9 +160,10 @@ int AudioKbpsForSize(long long targetBytes, double seconds, AacKind kind, int kb
 // The GUI's 1024 + 5 a frame is for its own MP4 (av2_mux + MP4Box). The plugin's: av2_mux's file, then AddAudioTrack
 // appends a new mdat and a new moov and turns the old moov into a free box, so the video's sample tables are there
 // twice, and the audio's stco becomes co64. Against the IVF (32 + 12 a frame of headers) and the m4a (its own ftyp,
-// moov and mdat header, the audio's tables once) that is about 1180 - 4 x frames + 8 x (video chunks + keyframes)
-// (box sizes of the 60- and 900-frame host runs of 2026-11-14: 60 frames about +940, 900 about -2180). Here the fixed
-// part 1.5 times and, against the negative slope, 1 a frame: enough for a keyframe every other frame.
+// moov, ftyp, uuid, udta and mdat header, the audio's tables once) the video tables twice (about 4.3 bytes a frame each)
+// stay under the IVF's 12 a frame unless keyframes come about every other frame. Measured 2026-11-14 (host.exe's
+// 1080p clip, AAC 192 / 96 kbps), MP4 - IVF - m4a: +836 bytes at 60 frames, -2300 at 900, -2300 at 900 with
+// サイズ指定 0.5 MB (about 1060 - 3.7 a frame). Here the fixed part about 1.5 times and 1 a frame against the slope.
 long long ContainerBytes(long long frames) { return 1800 + frames; }
 
 // celv2enc's src/core/size_control.cpp: pass-1 payload x 2^(-(255 - pass-1 qindex) / 24), plus 32 + 12 a frame of IVF
