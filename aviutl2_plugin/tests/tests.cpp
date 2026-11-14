@@ -166,6 +166,61 @@ static void TestEncoderArgsAdvanced() {
                                           L"--priority", L"normal", L"--bq", L"20" }));
 }
 
+// サイズ指定: off (0) passes exactly what it did before; the passes add their options after everything else (the extra
+// options included), as the GUI's EncodeArgs does.
+static void TestEncoderArgsPasses() {
+    Settings s;
+    s.extra = L"--bq 20";
+    const V off = EncoderArgs(s, L"t.ivf");
+    CHECK(off == (V{ L"-i", L"-", L"-o", L"t.ivf", L"--colour", L"709", L"--range", L"limited", L"--progress",
+                     L"--qindex", L"170", L"--refs", L"7", L"--workers", L"auto", L"--priority", L"below", L"--bq", L"20" }));
+    s.targetSizeMB = 0;
+    CHECK(EncoderArgs(s, L"t.ivf", PassArgs()) == off);
+    s.targetSizeMB = 10;  // the setting alone changes nothing: Encode asks for the passes
+    CHECK(EncoderArgs(s, L"t.ivf") == off);
+    V p1 = off;
+    p1.insert(p1.end(), { L"--pass", L"1", L"--stats", L"s.stats" });
+    CHECK(EncoderArgs(s, L"t.ivf", { 1, L"s.stats", 0 }) == p1);
+    V p2 = off;
+    p2.insert(p2.end(), { L"--pass", L"2", L"--stats", L"s.stats", L"--target-size", L"9000000" });
+    CHECK(EncoderArgs(s, L"t.ivf", { 2, L"s.stats", 9000000 }) == p2);
+}
+
+// The GUI's サイズ指定 numbers (gui/tests/CommandTests.cs), with the plugin's AAC rates and MP4.
+static void TestSizeHelpers() {
+    Settings s;
+    CHECK_EQ(TargetBytes(s), 0LL);
+    s.targetSizeMB = 12.5;
+    CHECK_EQ(TargetBytes(s), 12500000LL);  // 1 MB = 1,000,000 bytes
+    s.targetSizeMB = 0.1;
+    CHECK_EQ(TargetBytes(s), 100000LL);
+    // The audio at most 1/8 of the target, as Windows' encoder takes it; 0 = as set.
+    CHECK_EQ(AudioKbpsForSize(1400000, 60, AacKind::LC, 192), 96);        // the GUI: 32; AAC-LC's lowest here is 96
+    CHECK_EQ(AudioKbpsForSize(4000000, 30, AacKind::LC, 192), 128);       // 133 kbps: the highest within it
+    CHECK_EQ(AudioKbpsForSize(1400000, 30, AacKind::HE, 64), 32);         // 46 kbps
+    CHECK_EQ(AudioKbpsForSize(1400000, 600, AacKind::HEv2, 48), 24);      // the GUI: 12; HE-AACv2's lowest is 24
+    CHECK_EQ(AudioKbpsForSize(100000000, 60, AacKind::LC, 192), 0);       // a large target keeps the setting
+    CHECK_EQ(AudioKbpsForSize(1400000, 60, AacKind::LC, 96), 0);          // already the lowest
+    CHECK_EQ(AudioKbpsForSize(1400000, 0, AacKind::LC, 192), 0);          // no duration: as set
+    CHECK_EQ(CoarsestBytes("celv2-stats 1 64 64 231 2\n600\n1400\n"), 32LL + 24 + 1000);
+    CHECK_EQ(CoarsestBytes("celv2-stats 1 64 64 231 3\n600\n1400\n"), -1LL);  // short
+    CHECK_EQ(CoarsestBytes("garbage"), -1LL);
+    CHECK_EQ(CoarsestBytes(""), -1LL);
+    CHECK_EQ(RetryBudget(1000000, 2000), 1000000LL - 30000);           // a small excess: 3% less
+    CHECK_EQ(RetryBudget(1000000, 50000), 1000000LL - 50000 - 10000);  // a large one: the excess and 1% less
+    CHECK(ContainerBytes(1) > 1200 && ContainerBytes(900) > ContainerBytes(60));
+    CHECK_EQ(ParseTargetSizeMB(L""), 0.0);
+    CHECK_EQ(ParseTargetSizeMB(L" 12.5 "), 12.5);
+    CHECK_EQ(ParseTargetSizeMB(L"700"), 700.0);
+    CHECK_EQ(ParseTargetSizeMB(L"0.04"), 0.0);  // 0.1 MB steps, as the GUI's control
+    CHECK_EQ(ParseTargetSizeMB(L"-1"), -1.0);
+    CHECK_EQ(ParseTargetSizeMB(L"100001"), -1.0);
+    CHECK_EQ(ParseTargetSizeMB(L"12MB"), -1.0);
+    CHECK_EQ(MbText(0), std::wstring(L"0"));
+    CHECK_EQ(MbText(12.5), std::wstring(L"12.5"));
+    CHECK_EQ(MbText(700), std::wstring(L"700"));
+}
+
 static const AdvancedOption* FindAdvanced(const wchar_t* name) {
     for (const auto& o : AdvancedOptions()) if (std::wstring(o.name) == name) return &o;
     CheckFail(__FILE__, __LINE__, "no advanced option " + CheckShow(std::wstring(name)));
@@ -229,6 +284,8 @@ static void TestConfigText() {
     s.aacKind = AacKind::HEv2;
     s.audioKbps = 32;
     CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / とても遅い / 音声 HE-AACv2 32 kbps +詳細 +追加"));
+    s.targetSizeMB = 8.5;
+    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / とても遅い / サイズ 8.5 MB / 音声 HE-AACv2 32 kbps +詳細 +追加"));
 }
 
 static void TestParseDeviceList() {
@@ -247,6 +304,7 @@ static void TestIniRoundTrip() {
     std::wstring ini = dir + L"\\sub\\settings.ini";
     Settings d = LoadSettings(ini);  // missing file: defaults
     CHECK(d.quality == Quality::Standard && d.device.empty() && d.tune == Tune::None && d.extra.empty() && d.showLog && !d.maxEffort && d.audioKbps == 192);
+    CHECK_EQ(d.targetSizeMB, 0.0);  // サイズ指定 off by default
     Settings s;
     s.quality = Quality::Small;
     s.device = L"vulkan2";
@@ -257,8 +315,10 @@ static void TestIniRoundTrip() {
     s.advanced = { { L"grain", L"10" }, { L"workers", L"2" }, { L"kq", L"-8" }, { L"bq", L"" } };
     s.aacKind = AacKind::HEv2;
     s.audioKbps = 32;
+    s.targetSizeMB = 8.5;
     CHECK(SaveSettings(s, ini));
     Settings r = LoadSettings(ini);
+    CHECK_EQ(r.targetSizeMB, 8.5);
     CHECK(r.aacKind == AacKind::HEv2);
     CHECK_EQ(r.audioKbps, 32);
     CHECK(r.maxEffort);
@@ -273,6 +333,7 @@ static void TestIniRoundTrip() {
     CHECK(LoadSettings(ini).aacKind == AacKind::LC && LoadSettings(ini).audioKbps == 192);
     CHECK(SaveSettings(Settings(), ini));  // saving again overwrites
     CHECK(!LoadSettings(ini).maxEffort);
+    CHECK_EQ(LoadSettings(ini).targetSizeMB, 0.0);
     RemoveTree(dir);
 }
 
@@ -290,7 +351,7 @@ static void TestOptionNamesExist() {
                 for (bool maxEffort : { false, true }) {
                     Settings s;
                     s.quality = q; s.tune = t; s.device = dev; s.maxEffort = maxEffort;
-                    for (const auto& a : EncoderArgs(s, L"t.ivf"))
+                    for (const auto& a : EncoderArgs(s, L"t.ivf", { 2, L"s.stats", 1000 }))
                         if (a.size() > 1 && a[0] == L'-') names.insert(a);
                 }
     CHECK(main.find("a.preset != \"max\"") != std::string::npos);  // max is still the one --preset value
@@ -919,6 +980,147 @@ static void TestEncodeThrows() {
     RemoveTree(d);
 }
 
+// --- サイズ指定 ---
+
+static std::map<std::string, double> StreamDurations(const std::wstring& file);
+static long long SizeOf(const std::wstring& path) { return (long long)ReadFileBytes(path).size(); }
+// The number right after `key` in the first log line that has it; -1 when none.
+static long long LoggedNumber(FakeLog& log, const std::wstring& key) {
+    for (auto& l : log.lines) {
+        size_t at = l.find(key);
+        if (at != std::wstring::npos) return _wtoi64(l.c_str() + at + key.size());
+    }
+    return -1;
+}
+
+// Two runs over the timeline (pass 1, then pass 2 at the video's budget: the target less the audio and the MP4's boxes),
+// the audio lowered to fit 1/8 of the target, both runs' progress in the log, and the MP4 within the target.
+static void TestEncodeTargetSize() {
+    if (!HaveTools("TestEncodeTargetSize")) return;
+    std::wstring d = TempDir(L"サイズ 指定"), out = d + L"\\o.mp4";
+    OUTPUT_INFO o = FakeInfo(64, 64, 30, 30, 1, 48000, 2, 48000, out);  // 1 s of audio
+    Settings s = ToolSettings();
+    s.targetSizeMB = 0.1;  // 100 kbps over the second: AAC 192 -> 96
+    FakeLog log;
+    CHECK(Encode(&o, s, g_tools, Record, &log));
+    for (auto& r : g_reports) std::printf("report: %s\n", CheckShow(r.first).c_str());
+    CHECK(g_reports.empty());
+    CHECK(IsMp4(out));
+    const long long size = SizeOf(out);
+    std::printf("target size: %lld of 100000 bytes\n", size);
+    CHECK(size > 0 && size <= 100000);
+    CHECK_EQ(g_fetched, 60);  // the timeline twice
+    CHECK(log.Has(L"音声 AAC 96 kbps（サイズ指定に合わせて）"));
+    CHECK(log.Has(L"下調べ（1 回目）"));
+    CHECK(log.Has(L"--priority below --pass 1 --stats "));
+    CHECK(log.Has(L"本番（2 回目）"));
+    CHECK(log.Has(L"--priority below --pass 2 --stats "));
+    CHECK(log.Has(L"target-size: "));  // celv2enc's own line
+    CHECK(log.Has(L"音声を MP4 に入れました"));
+    CHECK(log.LastStarts(L"完了"));
+    // The budget: the target less the m4a and ContainerBytes (the first pass 2; a retry would lower it).
+    const long long budget = LoggedNumber(log, L"--target-size "), m4a = LoggedNumber(log, L"バイト、音声 ");
+    CHECK(m4a > 0);
+    CHECK_EQ(budget, 100000 - m4a - ContainerBytes(30));
+    bool pass1 = false, pass2 = false;
+    for (auto& st : log.statuses) {
+        pass1 |= st.rfind(L"下調べ（1 回目） 符号化 ", 0) == 0;
+        pass2 |= st.rfind(L"本番（2 回目） 符号化 ", 0) == 0;
+    }
+    CHECK(pass1 && pass2);
+    auto dur = StreamDurations(out);
+    if (!dur.empty()) CHECK(dur.count("video") && dur.count("audio"));
+    CHECK(NoTempLeft(d));
+    RemoveTree(d);
+}
+
+// The gradient with noise on it, new in each frame: the bytes a size target has to hold down.
+static void* NoisyVideo(int frame, DWORD format) {
+    void* p = FakeVideo(frame, format);
+    uint32_t x = 2463534242u + uint32_t(frame) * 7919u;
+    for (size_t i = 0; i < g_frame.size(); i += 4)
+        for (int c = 0; c < 3; c++) {
+            x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+            g_frame[i + c] = uint16_t(std::min(65535u, g_frame[i + c] / 2u + (x & 0x7FFF)));
+        }
+    return p;
+}
+
+// A target under what the settings' qindex gives: pass 2 codes coarser to fit it.
+static void TestEncodeTargetShrinks() {
+    if (!HaveTools("TestEncodeTargetShrinks")) return;
+    std::wstring d = TempDir(L"target shrinks"), out = d + L"\\o.mp4";
+    OUTPUT_INFO o = FakeInfo(128, 128, 10, 30, 1, 0, 0, 0, out);
+    o.func_get_video = NoisyVideo;
+    Settings s = ToolSettings();
+    s.quality = Quality::High;
+    CHECK(Encode(&o, s, g_tools, Record));
+    const long long free = SizeOf(out);
+    s.targetSizeMB = free * 0.7 / 1e6;
+    const long long target = TargetBytes(s);
+    o = FakeInfo(128, 128, 10, 30, 1, 0, 0, 0, out);
+    o.func_get_video = NoisyVideo;
+    FakeLog log;
+    CHECK(Encode(&o, s, g_tools, Record, &log));
+    for (auto& r : g_reports) std::printf("report: %s\n", CheckShow(r.first).c_str());
+    CHECK(g_reports.empty());
+    const long long size = SizeOf(out);
+    std::printf("target size: %lld of %lld bytes (%lld at qindex 60)\n", size, target, free);
+    CHECK(size <= target && size > target / 2);
+    CHECK(log.Has(L"サイズ指定: "));
+    CHECK(NoTempLeft(d));
+    RemoveTree(d);
+}
+
+// Too small: stopped before pass 2 with the GUI's message (even qindex 255 cannot fit), or the audio alone is over.
+// Nothing is left, the MP4 included.
+static void TestEncodeTargetTooSmall() {
+    if (!HaveTools("TestEncodeTargetTooSmall")) return;
+    std::wstring d = TempDir(L"too small"), out = d + L"\\o.mp4";
+    OUTPUT_INFO o = FakeInfo(64, 64, 10, 30, 1, 0, 0, 0, out);
+    Settings s = ToolSettings();
+    s.targetSizeMB = 0.001;  // 1000 bytes: less than the MP4's own boxes
+    FakeLog log;
+    CHECK(!Encode(&o, s, g_tools, Record, &log));
+    CHECK(ReportHas(L"指定サイズに収まりません: いちばん粗い画質（qindex 255）でも"));
+    CHECK(!g_reports.empty() && g_reports[0].second);
+    CHECK_EQ(g_fetched, 10);  // pass 1 only
+    CHECK(!log.Has(L"本番（2 回目）"));
+    CHECK(log.LastStarts(L"失敗"));
+    CHECK(!Exists(out));
+    CHECK(NoTempLeft(d));
+
+    o = FakeInfo(64, 64, 30, 30, 1, 48000, 2, 48000, out);  // 1 s of AAC 96 kbps is about 12 KB
+    s.targetSizeMB = 0.01;
+    CHECK(!Encode(&o, s, g_tools, Record));
+    CHECK(ReportHas(L"音声だけで指定サイズを超えます"));
+    CHECK_EQ(g_fetched, 30);
+    CHECK(!Exists(out));
+    CHECK(NoTempLeft(d));
+    RemoveTree(d);
+}
+
+// An abort in pass 1 and in pass 2 stops it and leaves nothing: no MP4, no .celv2-* (the stats included).
+static void TestEncodeTargetAbort() {
+    if (!HaveTools("TestEncodeTargetAbort")) return;
+    std::wstring d = TempDir(L"target abort"), out = d + L"\\o.mp4";
+    Settings s = ToolSettings();
+    s.targetSizeMB = 0.1;
+    for (int at : { 3, 10 + 3 }) {
+        OUTPUT_INFO o = FakeInfo(64, 64, 10, 30, 1, 48000, 2, 16000, out);
+        g_abortAt = at;
+        FakeLog log;
+        CHECK(!Encode(&o, s, g_tools, Record, &log));
+        CHECK(g_reports.empty());
+        CHECK(log.LastStarts(L"中止"));
+        CHECK_EQ(g_fetched, at);
+        CHECK(log.Has(L"本番（2 回目）") == (at > 10));
+        CHECK(!Exists(out));
+        CHECK(NoTempLeft(d));
+    }
+    RemoveTree(d);
+}
+
 // --- the audio track in the MP4, long paths, stale temporary files ---
 
 static uint64_t BeAt(const std::string& b, size_t at, int n) {
@@ -1105,11 +1307,11 @@ static void TestRemoveStaleTemps() {
     };
     const std::wstring g1 = L"0123456789abcdef0123456789abcdef", g2 = L"fedcba9876543210fedcba9876543210",
                        g3 = L"00112233445566778899aabbccddeeff";
-    const V gone = { L".celv2-" + g1 + L".ivf", L".celv2-" + g1 + L".obu", L".celv2-" + g1 + L".m4a" };
+    const V gone = { L".celv2-" + g1 + L".ivf", L".celv2-" + g1 + L".obu", L".celv2-" + g1 + L".m4a", L".celv2-" + g1 + L".stats" };
     const V kept = { L".celv2-" + g2 + L".ivf", L".celv2-" + g2 + L".m4a",  // g2's m4a is open: that run may be going
                      L".celv2-" + g3 + L".ivf", L".celv2-" + g3 + L".obu",  // g3's obu is newer than this run
                      L".celv2-ABCDEF0123456789ABCDEF0123456789.ivf", L".celv2-0123.ivf", L".celv2-" + g1 + L".mp4",
-                     L".celv2-" + g1 + L".ivf.bak", L"x.celv2-" + g1 + L".ivf", L"celv2-" + g1 + L".ivf",
+                     L".celv2-" + g1 + L".ivf.bak", L".celv2-" + g1 + L".statsx", L"x.celv2-" + g1 + L".ivf", L"celv2-" + g1 + L".ivf",
                      L".celv2-" + g1 + L"0.ivf" };
     for (const V* names : { &gone, &kept })
         for (const auto& n : *names) {
@@ -1176,6 +1378,8 @@ int wmain(int argc, wchar_t** argv) {
     TestEncoderArgsDeviceTune();
     TestEncoderArgsMaxEffort();
     TestEncoderArgsAdvanced();
+    TestEncoderArgsPasses();
+    TestSizeHelpers();
     TestAdvancedCheck();
     TestSplitArgs();
     TestConfigText();
@@ -1212,6 +1416,10 @@ int wmain(int argc, wchar_t** argv) {
     TestEncodeBadExtra();
     TestEncodeAbortWhileFlushing();
     TestEncodeThrows();
+    TestEncodeTargetSize();
+    TestEncodeTargetShrinks();
+    TestEncodeTargetTooSmall();
+    TestEncodeTargetAbort();
     TestAddAudioLayouts();
     TestEncodeAudioFails();
     TestEncodePathTooLong();

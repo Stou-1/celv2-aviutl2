@@ -1,4 +1,4 @@
-// The settings dialog: quality, tune, speed, device, audio, 詳細設定, extra options and the information window,
+// The settings dialog: quality, tune, speed, サイズ指定, device, audio, 詳細設定, extra options and the information window,
 // named as in the CelV2 GUI. The encoder is the bundled one (Plugin\celv2), so there is no folder to choose.
 #include "dialog.h"
 
@@ -57,6 +57,11 @@ void FillDevices(HWND dlg, State* st, const std::wstring& keep) {
     SetCursor(old);
 }
 
+// The GUI's note next to サイズ指定 (gui/CelV2.Ui/MainForm.cs UpdateTargetNote): pass 2 picks the qindex.
+void UpdateTargetNote(HWND dlg) {
+    SetDlgItemTextW(dlg, IDC_TARGETNOTE, ParseTargetSizeMB(GetText(dlg, IDC_TARGETSIZE)) > 0 ? L"画質の qindex はサイズで決めます" : L"");
+}
+
 std::wstring SelectedDevice(HWND dlg, State* st) {
     LRESULT i = SendDlgItemMessageW(dlg, IDC_DEVICE, CB_GETCURSEL, 0, 0);
     return (i >= 0 && size_t(i) < st->devices.size()) ? st->devices[i] : L"";
@@ -77,6 +82,8 @@ INT_PTR CALLBACK Proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 if (c.kind == st->s->aacKind && c.kbps == st->s->audioKbps)
                     SendDlgItemMessageW(dlg, IDC_AUDIOKBPS, CB_SETCURSEL, i, 0);
             }
+            SetDlgItemTextW(dlg, IDC_TARGETSIZE, MbText(st->s->targetSizeMB).c_str());
+            UpdateTargetNote(dlg);
             SetDlgItemTextW(dlg, IDC_EXTRA, st->s->extra.c_str());
             CheckDlgButton(dlg, IDC_SHOWLOG, st->s->showLog ? BST_CHECKED : BST_UNCHECKED);
             FillDevices(dlg, st, st->s->device);
@@ -85,7 +92,18 @@ INT_PTR CALLBACK Proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_COMMAND:
             switch (LOWORD(wp)) {
                 case IDC_ADVANCED: ShowAdvancedDialog(dlg, st->module, &st->advanced); return TRUE;
-                case IDOK:
+                case IDC_TARGETSIZE:
+                    if (HIWORD(wp) == EN_CHANGE) UpdateTargetNote(dlg);
+                    return TRUE;
+                case IDOK: {
+                    const double mb = ParseTargetSizeMB(GetText(dlg, IDC_TARGETSIZE));
+                    if (mb < 0) {
+                        MessageBoxW(dlg, L"サイズ指定には 0〜100000 の数（MB）を入れてください（0 = オフ）。", L"CelV2 (AV2)",
+                                    MB_OK | MB_ICONWARNING);
+                        SetFocus(GetDlgItem(dlg, IDC_TARGETSIZE));
+                        return TRUE;
+                    }
+                    st->s->targetSizeMB = mb;
                     st->s->quality = Quality(SendDlgItemMessageW(dlg, IDC_QUALITY, CB_GETCURSEL, 0, 0));
                     st->s->device = SelectedDevice(dlg, st);
                     st->s->tune = Tune(SendDlgItemMessageW(dlg, IDC_TUNE, CB_GETCURSEL, 0, 0));
@@ -101,6 +119,7 @@ INT_PTR CALLBACK Proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     EndDialog(dlg, IDOK);
                     return TRUE;
+                }
                 case IDCANCEL: EndDialog(dlg, IDCANCEL); return TRUE;
             }
             break;

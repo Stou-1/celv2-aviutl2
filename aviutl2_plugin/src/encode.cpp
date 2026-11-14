@@ -3,6 +3,7 @@
 #include <mmreg.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -51,13 +52,35 @@ std::wstring AudioSideName(const std::wstring& out) {
     return (ext ? out.substr(0, dot) : out) + L".audio.m4a";
 }
 
-// .celv2-<32 lowercase hex digits>.ivf / .obu / .m4a: the names Encode gives its temporary files, nothing else.
+// .celv2-<32 lowercase hex digits>.ivf / .obu / .m4a / .stats: the names Encode gives its temporary files, nothing else.
 bool IsTempName(const std::wstring& n) {
-    if (n.size() != 43 || n.compare(0, 7, L".celv2-") != 0) return false;
+    if (n.size() < 43 || n.compare(0, 7, L".celv2-") != 0) return false;
     for (size_t i = 7; i < 39; i++)
         if (!((n[i] >= L'0' && n[i] <= L'9') || (n[i] >= L'a' && n[i] <= L'f'))) return false;
     std::wstring ext = n.substr(39);
-    return ext == L".ivf" || ext == L".obu" || ext == L".m4a";
+    return ext == L".ivf" || ext == L".obu" || ext == L".m4a" || ext == L".stats";
+}
+
+long long FileBytes(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a)) return 0;
+    return (static_cast<long long>(a.nFileSizeHigh) << 32) | a.nFileSizeLow;
+}
+
+std::string ReadText(const std::wstring& path) {
+    std::string r;
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return r;
+    char buf[65536];
+    for (size_t n; (n = fread(buf, 1, sizeof buf, f)) > 0;) r.append(buf, n);
+    fclose(f);
+    return r;
+}
+
+std::wstring Fixed(double v, int decimals) {
+    wchar_t b[64];
+    swprintf_s(b, L"%.*f", decimals, v);
+    return b;
 }
 
 std::wstring Failure(const wchar_t* tool, int code, const Child& c) {
@@ -72,12 +95,13 @@ struct LogFeed {
     Log* log;
     int frames;
     ULONGLONG t0;
+    std::wstring stage;  // サイズ指定's run before the progress, e.g. "下調べ（1 回目） "; "" in one pass
     LineSplitter split{ [this](const std::string& l) { OnLine(l); } };
     void OnLine(const std::string& l) {
         if (l.rfind("progress frame=", 0) == 0) {
             SYSTEMTIME now;
             GetLocalTime(&now);
-            log->Status(ProgressText(atoi(l.c_str() + 15), frames, GetTickCount64() - t0, now));
+            log->Status(stage + ProgressText(atoi(l.c_str() + 15), frames, GetTickCount64() - t0, now));
         } else
             log->Line(Widen(l));
     }
@@ -105,6 +129,40 @@ bool RunTool(const std::wstring& exe, const wchar_t* name, const std::vector<std
     feed.split.Flush();
     if (aborted) return false;
     if (code != 0) { report(Failure(name, code, c), true); return false; }
+    return true;
+}
+
+// One celv2enc run over the whole timeline: the frames piped in (AviUtl2's progress shows it as run `index` of
+// `count`), then flush() (the audio) while celv2enc codes its last frames. False when aborted or failed (reported;
+// flush reports its own failures), else *code is celv2enc's exit code. feed must outlive enc.
+bool RunEncoder(OUTPUT_INFO* oip, Child& enc, LogFeed& feed, const std::wstring& exe, const std::vector<std::wstring>& args,
+                int index, int count, const std::function<bool()>& flush, Report report, int* code) {
+    std::wstring err;
+    if (!StartLogged(enc, &feed, exe, args, true, &err)) { report(err, true); return false; }
+    const int w = oip->w, h = oip->h;
+    std::string header = Y4mHeader(w, h, oip->rate, oip->scale);
+    bool piped = enc.Write(header.data(), header.size());
+    std::vector<uint16_t> frame(I010FrameBytes(w, h) / 2);
+    for (int i = 0; i < oip->n && piped; i++) {
+        if (oip->func_is_abort()) { enc.Kill(); enc.Wait(); return false; }
+        oip->func_rest_time_disp(index * oip->n + i, count * oip->n);
+        auto* pa64 = static_cast<const uint16_t*>(oip->func_get_video(i, kPa64));
+        if (!pa64) {
+            enc.Kill(); enc.Wait();
+            report(L"フレーム " + std::to_wstring(i) + L" を AviUtl2 から受け取れませんでした（PA64）。", true);
+            return false;
+        }
+        Pa64ToI010(pa64, w, h, frame.data());
+        piped = enc.Write("FRAME\n", 6) && enc.Write(frame.data(), frame.size() * 2);
+    }
+    enc.CloseStdin();
+    if (piped && !flush()) { enc.Kill(); enc.Wait(); return false; }
+
+    bool aborted = false;
+    *code = enc.Wait(oip->func_is_abort, &aborted);  // celv2enc still codes its last frames here
+    feed.split.Flush();
+    if (aborted) return false;
+    if (!piped) { report(Failure(L"celv2enc", *code, enc), true); return false; }
     return true;
 }
 
@@ -157,10 +215,11 @@ bool EncodeBody(OUTPUT_INFO* oip, const Settings& s, const std::wstring& dllFold
 
     const std::wstring out = oip->savefile;
     const std::wstring stem = FolderOf(out) + L"\\.celv2-" + NewGuid();
-    const std::wstring ivf = stem + L".ivf", obu = stem + L".obu", m4a = stem + L".m4a";
+    const std::wstring ivf = stem + L".ivf", obu = stem + L".obu", m4a = stem + L".m4a", stats = stem + L".stats";
     const std::wstring keptAudio = AudioSideName(out);
+    const long long target = TargetBytes(s);
     // celv2enc and av2_mux take paths without the \\?\ prefix: every file of the run must stay under MAX_PATH.
-    const size_t longest = std::max({ out.size(), ivf.size(), keptAudio.size() });
+    const size_t longest = std::max({ out.size(), (target ? stats : ivf).size(), keptAudio.size() });
     if (longest >= MAX_PATH) {
         report(L"出力先のパスが長すぎます（一時ファイルを含めて最長 " + std::to_wstring(longest) + L" 文字、" +
                std::to_wstring(MAX_PATH - 1) + L" 文字まで）。\nフォルダ名やファイル名を短くしてください: " + out, true);
@@ -169,87 +228,154 @@ bool EncodeBody(OUTPUT_INFO* oip, const Settings& s, const std::wstring& dllFold
     FILETIME start;
     GetSystemTimeAsFileTime(&start);
     RemoveStaleTemps(FolderOf(out), start);
-    TempFiles temps{ { ivf, obu, m4a } };
+    TempFiles temps{ { ivf, obu, m4a, stats } };
     DeleteFileW(out.c_str());  // AviUtl2 has asked about overwriting; a stale file must not pass for a result
 
-    LogFeed encFeed{ log, oip->n, t0 };
-    Child enc;
-    std::wstring err;
-    if (!StartLogged(enc, &encFeed, tools.celv2enc, EncoderArgs(s, ivf), true, &err)) { report(err, true); return false; }
-    std::string header = Y4mHeader(w, h, oip->rate, oip->scale);
-    bool piped = enc.Write(header.data(), header.size());
-    std::vector<uint16_t> frame(I010FrameBytes(w, h) / 2);
-    for (int i = 0; i < oip->n && piped; i++) {
-        if (oip->func_is_abort()) { enc.Kill(); enc.Wait(); return false; }
-        oip->func_rest_time_disp(i, oip->n);
-        auto* pa64 = static_cast<const uint16_t*>(oip->func_get_video(i, kPa64));
-        if (!pa64) {
-            enc.Kill(); enc.Wait();
-            report(L"フレーム " + std::to_wstring(i) + L" を AviUtl2 から受け取れませんでした（PA64）。", true);
-            return false;
-        }
-        Pa64ToI010(pa64, w, h, frame.data());
-        piped = enc.Write("FRAME\n", 6) && enc.Write(frame.data(), frame.size() * 2);
-    }
-    enc.CloseStdin();
-
-    // The audio is encoded while celv2enc finishes its last frames.
-    std::wstring warning;
+    // The audio is encoded while celv2enc finishes its last frames (with サイズ指定, those of pass 1).
+    std::wstring warning, err;
     bool audio = false;
-    if (piped && (oip->flag & OUTPUT_INFO::FLAG_AUDIO) && oip->audio_n > 0) {
+    const bool wantAudio = (oip->flag & OUTPUT_INFO::FLAG_AUDIO) && oip->audio_n > 0;
+    int kbps = s.audioKbps;
+    if (target && wantAudio && AacSupported(oip->audio_rate, oip->audio_ch)) {
+        int k = AudioKbpsForSize(target, double(oip->audio_n) / oip->audio_rate, s.aacKind, s.audioKbps);
+        if (k) {
+            kbps = k;
+            if (log) log->Line(L"音声 " + AacChoiceName(s.aacKind, k) + L"（サイズ指定に合わせて）");
+        }
+    }
+    auto makeAudio = [&]() -> bool {
+        if (!wantAudio) return true;
         if (!AacSupported(oip->audio_rate, oip->audio_ch)) {
             warning = L"音声（" + std::to_wstring(oip->audio_rate) + L" Hz, " + std::to_wstring(oip->audio_ch) +
                       L" ch）は AAC にできないため付けませんでした（44100 / 48000 Hz、1 / 2 ch に対応）。";
-        } else {
-            AacWriter aac;
-            if (!aac.Open(m4a, oip->audio_rate, oip->audio_ch, s.aacKind, s.audioKbps, &err)) { enc.Kill(); enc.Wait(); report(err, true); return false; }
-            for (int pos = 0; pos < oip->audio_n;) {
-                if (oip->func_is_abort()) { enc.Kill(); enc.Wait(); return false; }
-                int readed = 0;
-                auto* pcm = static_cast<const int16_t*>(
-                    oip->func_get_audio(pos, std::min(oip->audio_rate, oip->audio_n - pos), &readed, WAVE_FORMAT_PCM));
-                if (!pcm || readed <= 0) break;
-                if (!aac.Write(pcm, readed, &err)) { enc.Kill(); enc.Wait(); report(err, true); return false; }
-                pos += readed;
-            }
-            if (!aac.Close(&err)) { enc.Kill(); enc.Wait(); report(err, true); return false; }
-            audio = true;
+            return true;
         }
-    }
-
-    bool aborted = false;
-    int code = enc.Wait(oip->func_is_abort, &aborted);  // celv2enc still codes its last frames here
-    encFeed.split.Flush();
-    if (aborted) return false;
-    if (!piped || code != 0) { report(Failure(L"celv2enc", code, enc), true); return false; }
-
-    int rate = 0, scale = 0;
-    try {
-        IvfToObu(ivf, obu, &rate, &scale);
-    } catch (const std::runtime_error& e) {
-        report(Widen(e.what()), true);
-        return false;
-    }
-    if (!RunTool(tools.av2mux, L"av2_mux", Av2MuxArgs(obu, out, rate, scale), oip->func_is_abort, report, log, t0)) {
-        DeleteFileW(out.c_str());
-        return false;
-    }
-    if (GetFileAttributesW(out.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        report(L"av2_mux が " + out + L" を書きませんでした。", true);
-        return false;
-    }
-    if (audio) {
+        AacWriter aac;
+        if (!aac.Open(m4a, oip->audio_rate, oip->audio_ch, s.aacKind, kbps, &err)) { report(err, true); return false; }
+        for (int pos = 0; pos < oip->audio_n;) {
+            if (oip->func_is_abort()) return false;
+            int readed = 0;
+            auto* pcm = static_cast<const int16_t*>(
+                oip->func_get_audio(pos, std::min(oip->audio_rate, oip->audio_n - pos), &readed, WAVE_FORMAT_PCM));
+            if (!pcm || readed <= 0) break;
+            if (!aac.Write(pcm, readed, &err)) { report(err, true); return false; }
+            pos += readed;
+        }
+        if (!aac.Close(&err)) { report(err, true); return false; }
+        audio = true;
+        return true;
+    };
+    // The IVF to the MP4, and the audio into it. False on a failure (reported) or an abort.
+    auto mux = [&]() -> bool {
+        int rate = 0, scale = 0;
         try {
-            AddAudioTrack(out, m4a);
-            if (log) log->Line(L"音声を MP4 に入れました");
-        } catch (const std::exception& e) {  // the video-only MP4 stays; the audio is kept next to it
-            bool kept = MoveFileExW(m4a.c_str(), keptAudio.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
-            warning = L"音声を MP4 に入れられなかったため、映像だけの MP4 を書き出しました（" + Widen(e.what()) + L"）。\n" +
-                      (kept ? L"音声（AAC）は次のファイルに残しました: " + keptAudio : std::wstring(L"音声のファイルも残せませんでした。"));
+            IvfToObu(ivf, obu, &rate, &scale);
+        } catch (const std::runtime_error& e) {
+            report(Widen(e.what()), true);
+            return false;
         }
+        if (!RunTool(tools.av2mux, L"av2_mux", Av2MuxArgs(obu, out, rate, scale), oip->func_is_abort, report, log, t0)) {
+            DeleteFileW(out.c_str());
+            return false;
+        }
+        if (GetFileAttributesW(out.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            report(L"av2_mux が " + out + L" を書きませんでした。", true);
+            return false;
+        }
+        if (audio) {
+            try {
+                AddAudioTrack(out, m4a);
+                if (log) log->Line(L"音声を MP4 に入れました");
+            } catch (const std::exception& e) {  // the video-only MP4 stays; the audio is kept next to it
+                bool kept = MoveFileExW(m4a.c_str(), keptAudio.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+                warning = L"音声を MP4 に入れられなかったため、映像だけの MP4 を書き出しました（" + Widen(e.what()) + L"）。\n" +
+                          (kept ? L"音声（AAC）は次のファイルに残しました: " + keptAudio : std::wstring(L"音声のファイルも残せませんでした。"));
+                audio = false;
+            }
+        }
+        return true;
+    };
+
+    if (!target) {
+        LogFeed feed{ log, oip->n, t0 };
+        Child enc;
+        int code = 0;
+        if (!RunEncoder(oip, enc, feed, tools.celv2enc, EncoderArgs(s, ivf), 0, 1, makeAudio, report, &code)) return false;
+        if (code != 0) { report(Failure(L"celv2enc", code, enc), true); return false; }
+        if (!mux()) return false;
+        if (!warning.empty()) report(warning, false);
+        return true;
     }
-    if (!warning.empty()) report(warning, false);
-    return true;
+
+    // サイズ指定, as the GUI's EncodeJob.EncodeToSize: pass 1, the audio, then pass 2 at the video's budget. Over the
+    // target (celv2enc's exit 3, or the MP4) the budget goes down (RetryBudget) and pass 2 runs again, 3 times at most.
+    // AviUtl2 renders the timeline once for each run.
+    {
+        const std::wstring stage = L"下調べ（1 回目）";
+        if (log) log->Line(stage);
+        LogFeed feed{ log, oip->n, GetTickCount64(), stage + L" " };
+        Child enc;
+        int code = 0;
+        if (!RunEncoder(oip, enc, feed, tools.celv2enc, EncoderArgs(s, ivf, { 1, stats, 0 }), 0, 2, makeAudio, report, &code))
+            return false;
+        if (code != 0) { report(Failure(L"celv2enc", code, enc), true); return false; }
+    }
+    DeleteFileW(ivf.c_str());  // pass 1's video is not used
+    const long long audioBytes = audio ? FileBytes(m4a) : 0;
+    if (audioBytes >= target) {
+        report(L"音声だけで指定サイズを超えます（音声 " + std::to_wstring(audioBytes) + L" バイト、指定 " + std::to_wstring(target) +
+               L" バイト）。", true);
+        return false;
+    }
+    long long budget = target - audioBytes - ContainerBytes(oip->n), last = 0;
+    const long long coarsest = CoarsestBytes(ReadText(stats));
+    if (coarsest > budget) {  // pass 2 would only find it out at the end
+        report(L"指定サイズに収まりません: いちばん粗い画質（qindex 255）でも映像が約 " + Fixed(coarsest / 1e6, 2) +
+               L" MB になる見込みで、映像に使える " + Fixed(budget / 1e6, 2) +
+               L" MB を超えます。指定サイズを大きくするか、動画を短くしてください。", true);
+        return false;
+    }
+    for (int retry = 0; retry <= 3 && budget > 0; retry++) {
+        const std::wstring stage = retry == 0 ? L"本番（2 回目）" : L"本番（2 回目、やり直し " + std::to_wstring(retry) + L"）";
+        if (log) log->Line(stage + L"、映像 " + std::to_wstring(budget) + L" バイトまで");
+        LogFeed feed{ log, oip->n, GetTickCount64(), stage + L" " };
+        Child enc;
+        int code = 0;
+        if (!RunEncoder(oip, enc, feed, tools.celv2enc, EncoderArgs(s, ivf, { 2, stats, budget }), 1, 2, [] { return true; },
+                        report, &code))
+            return false;
+        const std::wstring tail = enc.Tail(4);
+        const bool over = code == 3 && tail.find(L"over --target-size") != std::wstring::npos;
+        if (code != 0 && !over) { report(Failure(L"celv2enc", code, enc), true); return false; }
+        const long long video = FileBytes(ivf);
+        if (over && tail.find(L"even at qindex 255") != std::wstring::npos) {
+            report(L"指定サイズに収まりませんでした: いちばん粗い画質（qindex 255）でも映像が " + std::to_wstring(video) +
+                   L" バイトになり、予算の " + std::to_wstring(budget) + L" バイトを超えます。", true);
+            return false;
+        }
+        long long overBy;
+        if (over && video + audioBytes + ContainerBytes(oip->n) > target) {  // over even with the MP4's boxes counted
+            last = video + audioBytes;
+            overBy = video - budget;
+        } else {
+            if (!mux()) return false;
+            last = FileBytes(out);
+            if (last <= target) {
+                if (log)
+                    log->Line(L"サイズ指定: " + Fixed(last / 1e6, 2) + L" MB（指定の " + Fixed(100.0 * last / target, 1) +
+                              L"%）、映像 " + std::to_wstring(video) + L" バイト、音声 " + std::to_wstring(audioBytes) +
+                              L" バイト、MP4 " + std::to_wstring(last) + L" バイト");
+                if (!warning.empty()) report(warning, false);
+                return true;
+            }
+            overBy = last - target;
+            DeleteFileW(out.c_str());
+        }
+        budget = RetryBudget(budget, overBy);
+    }
+    report(L"指定サイズに収まりませんでした（最後: " + std::to_wstring(last) + L" バイト、指定 " + std::to_wstring(target) +
+           L" バイト）。", true);
+    return false;
 }
 }  // namespace
 

@@ -1,4 +1,5 @@
-// host.exe <plugin.auo2> <out.mp4> <width> <height> <frames> <fps> [device] [extra options]: a stand-in for AviUtl2.
+// host.exe <plugin.auo2> <out.mp4> <width> <height> <frames> <fps> [device] [extra options] [target MB]: a stand-in for
+// AviUtl2 (target MB: サイズ指定, default 0 = off).
 // Loads the plugin DLL, takes its table through GetOutputPluginTable and calls func_output with a moving
 // gradient (PA64) and a 1 kHz stereo sine at 48 kHz (PCM16) for the whole length. The settings come from an
 // ini next to the output (CELV2_AVIUTL2_INI), so the user's own settings are neither read nor changed; only
@@ -47,14 +48,15 @@ static void* GetAudio(int start, int length, int* readed, DWORD format) {
 }
 
 static bool IsAbort() { return false; }
+static ULONGLONG g_t0;
 static void RestTime(int now, int total) {
-    if (now % 100 == 0) std::printf("frame %d / %d\n", now, total), std::fflush(stdout);
+    if (now % 100 == 0) std::printf("frame %d / %d at %.1f s\n", now, total, (GetTickCount64() - g_t0) / 1000.0), std::fflush(stdout);
 }
 static void SetBuffer(int, int) {}
 
 int wmain(int argc, wchar_t** argv) {
     if (argc < 7) {
-        std::fprintf(stderr, "usage: host.exe plugin.auo2 out.mp4 width height frames fps [device] [extra options]\n");
+        std::fprintf(stderr, "usage: host.exe plugin.auo2 out.mp4 width height frames fps [device] [extra options] [target MB]\n");
         return 2;
     }
     std::wstring out = argv[2];
@@ -67,6 +69,7 @@ int wmain(int argc, wchar_t** argv) {
     WritePrivateProfileStringW(L"celv2", L"Device", argc > 7 ? argv[7] : L"", ini.c_str());
     WritePrivateProfileStringW(L"celv2", L"ShowLog", L"0", ini.c_str());
     WritePrivateProfileStringW(L"celv2", L"Extra", argc > 8 ? argv[8] : L"", ini.c_str());
+    WritePrivateProfileStringW(L"celv2", L"TargetSizeMB", argc > 9 ? argv[9] : L"0", ini.c_str());
     SetEnvironmentVariableW(L"CELV2_AVIUTL2_INI", ini.c_str());
 
     HMODULE dll = LoadLibraryW(argv[1]);
@@ -86,9 +89,9 @@ int wmain(int argc, wchar_t** argv) {
     o.func_is_abort = IsAbort;
     o.func_rest_time_disp = RestTime;
     o.func_set_buffer_size = SetBuffer;
-    ULONGLONG t0 = GetTickCount64();
+    g_t0 = GetTickCount64();
     bool ok = t->func_output(&o);
-    std::printf("func_output: %s in %.1f s\n", ok ? "true" : "false", (GetTickCount64() - t0) / 1000.0);
+    std::printf("func_output: %s in %.1f s\n", ok ? "true" : "false", (GetTickCount64() - g_t0) / 1000.0);
     DeleteFileW(ini.c_str());
     return ok ? 0 : 1;
 }

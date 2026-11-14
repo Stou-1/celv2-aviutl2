@@ -4,6 +4,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace celv2 {
@@ -113,7 +115,7 @@ std::wstring CheckAdvanced(const AdvancedOption& o, const std::wstring& value) {
     return L"";
 }
 
-std::vector<std::wstring> EncoderArgs(const Settings& s, const std::wstring& ivf) {
+std::vector<std::wstring> EncoderArgs(const Settings& s, const std::wstring& ivf, const PassArgs& pass) {
     std::vector<std::wstring> a = { L"-i", L"-", L"-o", ivf, L"--colour", L"709", L"--range", L"limited", L"--progress" };
     // The GUI's built-in presets (gui/CelV2.Settings/PresetStore.cs).
     switch (s.quality) {
@@ -135,8 +137,61 @@ std::vector<std::wstring> EncoderArgs(const Settings& s, const std::wstring& ivf
         if (o.kind != OptKind::Switch) a.push_back(Trim(it->second));
     }
     for (auto& e : SplitArgs(s.extra)) a.push_back(e);
+    if (pass.pass) a.insert(a.end(), { L"--pass", std::to_wstring(pass.pass), L"--stats", pass.stats });
+    if (pass.pass == 2) a.insert(a.end(), { L"--target-size", std::to_wstring(pass.targetBytes) });
     return a;
 }
+
+long long TargetBytes(const Settings& s) { return s.targetSizeMB > 0 ? (long long)std::floor(s.targetSizeMB * 1e6) : 0; }
+
+int AudioKbpsForSize(long long targetBytes, double seconds, AacKind kind, int kbps) {
+    if (seconds <= 0) return 0;
+    const double cap = targetBytes / seconds / 1000;  // bytes / 8 x 8 bits
+    int best = 0, lowest = 0;
+    for (const AacChoice& c : AacChoices()) {
+        if (c.kind != kind) continue;
+        if (!lowest || c.kbps < lowest) lowest = c.kbps;
+        if (c.kbps <= cap && c.kbps > best) best = c.kbps;
+    }
+    const int r = best ? best : lowest;
+    return r < kbps ? r : 0;
+}
+
+// The GUI's 1024 + 5 a frame is for its own MP4 (av2_mux + MP4Box). The plugin's: av2_mux's file, then AddAudioTrack
+// appends a new mdat and a new moov and turns the old moov into a free box, so the video's sample tables are there
+// twice, and the audio's stco becomes co64. Against the IVF (32 + 12 a frame of headers) and the m4a (its own ftyp,
+// moov and mdat header, the audio's tables once) that is about 1180 - 4 x frames + 8 x (video chunks + keyframes)
+// (box sizes of the 60- and 900-frame host runs of 2026-11-14: 60 frames about +940, 900 about -2180). Here the fixed
+// part 1.5 times and, against the negative slope, 1 a frame: enough for a keyframe every other frame.
+long long ContainerBytes(long long frames) { return 1800 + frames; }
+
+// celv2enc's src/core/size_control.cpp: pass-1 payload x 2^(-(255 - pass-1 qindex) / 24), plus 32 + 12 a frame of IVF
+// headers. "celv2-stats <version> <width> <height> <qindex> <frames>" and then the bytes of each frame.
+long long CoarsestBytes(const std::string& stats) {
+    std::vector<std::string> t;
+    for (size_t p = 0; p < stats.size();) {
+        size_t e = stats.find_first_of(" \r\n", p);
+        if (e == std::string::npos) e = stats.size();
+        if (e > p) t.push_back(stats.substr(p, e - p));
+        p = e + 1;
+    }
+    auto num = [](const std::string& x, long long* v) {
+        if (x.empty() || x.size() > 18 || x.find_first_not_of("0123456789") != std::string::npos) return false;
+        *v = std::stoll(x);
+        return true;
+    };
+    long long q, n;
+    if (t.size() < 6 || t[0] != "celv2-stats" || !num(t[4], &q) || !num(t[5], &n) || (long long)t.size() < 6 + n) return -1;
+    double sum = 0;
+    for (long long i = 0; i < n; i++) {
+        long long b;
+        if (!num(t[size_t(6 + i)], &b)) return -1;
+        sum += double(b);
+    }
+    return 32 + 12 * n + std::llround(sum * std::pow(2.0, -(255 - double(q)) / 24.0));
+}
+
+long long RetryBudget(long long budget, long long over) { return budget - std::max(over + budget / 100, budget * 3 / 100); }
 
 std::vector<std::wstring> SplitArgs(const std::wstring& text) {
     std::vector<std::wstring> r;
@@ -154,11 +209,29 @@ std::wstring ConfigText(const Settings& s) {
     std::wstring t = std::wstring(kQualityNames[int(s.quality)]) + L" / " + (s.device.empty() ? L"自動" : s.device) +
                      L" / " + kTuneNames[int(s.tune)];
     if (s.maxEffort) t += L" / とても遅い";
+    if (s.targetSizeMB > 0) t += L" / サイズ " + MbText(s.targetSizeMB) + L" MB";
     if (s.aacKind != AacKind::LC || s.audioKbps != 192) t += L" / 音声 " + AacChoiceName(s.aacKind, s.audioKbps);
     for (auto& kv : s.advanced)
         if (!Blank(kv.second)) { t += L" +詳細"; break; }
     if (!Blank(s.extra)) t += L" +追加";
     return t;
+}
+
+double ParseTargetSizeMB(const std::wstring& text) {
+    std::wstring v = Trim(text);
+    if (v.empty()) return 0;
+    wchar_t* end = nullptr;
+    double d = wcstod(v.c_str(), &end);
+    if (end == v.c_str() || *end || !(d >= 0 && d <= 100000)) return -1;
+    return std::round(d * 10) / 10;
+}
+
+std::wstring MbText(double mb) {
+    wchar_t b[32];
+    swprintf_s(b, L"%.1f", mb);
+    std::wstring r = b;
+    if (r.size() > 2 && r.compare(r.size() - 2, 2, L".0") == 0) r.resize(r.size() - 2);
+    return r;
 }
 
 std::vector<Device> ParseDeviceList(const std::string& out) {
@@ -193,6 +266,8 @@ Settings LoadSettings(const std::wstring& ini) {
     AacKind kind = AacKind(IndexOf(kAacKeys, Read(ini, L"AudioCodec"), 0));
     int kbps = _wtoi(Read(ini, L"AudioKbps").c_str());
     if (AacChoiceValid(kind, kbps)) s.aacKind = kind, s.audioKbps = kbps;
+    s.targetSizeMB = ParseTargetSizeMB(Read(ini, L"TargetSizeMB"));
+    if (s.targetSizeMB < 0) s.targetSizeMB = 0;
     for (const auto& o : AdvancedOptions()) {
         std::wstring v = Read(ini, (std::wstring(L"opt-") + o.name).c_str());
         if (!v.empty()) s.advanced[o.name] = v;
@@ -218,7 +293,7 @@ bool SaveSettings(const Settings& s, const std::wstring& ini) {
     return put(L"Quality", kQualityKeys[int(s.quality)]) && put(L"Device", s.device) &&
            put(L"Tune", kTuneKeys[int(s.tune)]) && put(L"Extra", s.extra) && put(L"ShowLog", s.showLog ? L"1" : L"0") &&
            put(L"MaxEffort", s.maxEffort ? L"1" : L"0") && put(L"AudioCodec", kAacKeys[int(s.aacKind)]) &&
-           put(L"AudioKbps", std::to_wstring(s.audioKbps));
+           put(L"AudioKbps", std::to_wstring(s.audioKbps)) && put(L"TargetSizeMB", MbText(s.targetSizeMB));
 }
 
 std::wstring DefaultIniPath() {
