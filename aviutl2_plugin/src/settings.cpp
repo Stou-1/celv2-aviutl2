@@ -15,7 +15,8 @@ const wchar_t* const kQualityKeys[] = { L"high", L"standard", L"small" };
 const wchar_t* const kQualityNames[] = { L"高画質", L"標準", L"小容量" };
 const wchar_t* const kTuneKeys[] = { L"none", L"animation", L"film", L"still" };
 const wchar_t* const kTuneNames[] = { L"なし", L"アニメ", L"実写", L"静止画多め" };
-const wchar_t* const kAacKeys[] = { L"aac", L"he-aac", L"he-aacv2" };  // AacKind's order
+const wchar_t* const kSpeedKeys[] = { L"fast", L"standard", L"max" };  // Speed's order; fast / max = the --preset value
+const wchar_t* const kAacKeys[] ={ L"aac", L"he-aac", L"he-aacv2" };  // AacKind's order
 
 bool Blank(const std::wstring& s) { return s.find_first_not_of(L" \t\r\n") == std::wstring::npos; }
 
@@ -125,7 +126,7 @@ std::vector<std::wstring> EncoderArgs(const Settings& s, const std::wstring& ivf
     }
     if (!s.device.empty()) a.insert(a.end(), { L"--device", s.device });
     if (s.tune != Tune::None) a.insert(a.end(), { L"--tune", kTuneKeys[int(s.tune)] });
-    if (s.maxEffort) a.insert(a.end(), { L"--preset", L"max" });
+    if (s.speed != Speed::Standard) a.insert(a.end(), { L"--preset", kSpeedKeys[int(s.speed)] });
     // The GUI's defaults where they differ from celv2enc's: scene chunks from the memory and cores, below-normal priority.
     auto unset = [&](const wchar_t* name) { auto it = s.advanced.find(name); return it == s.advanced.end() || Blank(it->second); };
     if (unset(L"workers")) a.insert(a.end(), { L"--workers", L"auto" });
@@ -209,7 +210,8 @@ std::vector<std::wstring> SplitArgs(const std::wstring& text) {
 std::wstring ConfigText(const Settings& s) {
     std::wstring t = std::wstring(kQualityNames[int(s.quality)]) + L" / " + (s.device.empty() ? L"自動" : s.device) +
                      L" / " + kTuneNames[int(s.tune)];
-    if (s.maxEffort) t += L" / とても遅い";
+    if (s.speed == Speed::Fast) t += L" / 速い";
+    if (s.speed == Speed::Max) t += L" / とても遅い";
     if (s.targetSizeMB > 0) t += L" / サイズ " + MbText(s.targetSizeMB) + L" MB";
     if (s.aacKind != AacKind::LC || s.audioKbps != 192) t += L" / 音声 " + AacChoiceName(s.aacKind, s.audioKbps);
     for (auto& kv : s.advanced)
@@ -264,7 +266,8 @@ Settings LoadSettings(const std::wstring& ini) {
     s.tune = Tune(IndexOf(kTuneKeys, Read(ini, L"Tune"), int(Tune::None)));
     s.extra = Read(ini, L"Extra");
     s.showLog = Read(ini, L"ShowLog") != L"0";
-    s.maxEffort = Read(ini, L"MaxEffort") == L"1";
+    // An ini from before 速い has only MaxEffort: 1 = とても遅い, else 標準.
+    s.speed = Speed(IndexOf(kSpeedKeys, Read(ini, L"Speed"), int(Read(ini, L"MaxEffort") == L"1" ? Speed::Max : Speed::Standard)));
     AacKind kind = AacKind(IndexOf(kAacKeys, Read(ini, L"AudioCodec"), 0));
     int kbps = _wtoi(Read(ini, L"AudioKbps").c_str());
     if (AacChoiceValid(kind, kbps)) s.aacKind = kind, s.audioKbps = kbps;
@@ -294,7 +297,7 @@ bool SaveSettings(const Settings& s, const std::wstring& ini) {
         if (!Blank(kv.second) && !put((L"opt-" + kv.first).c_str(), kv.second)) return false;
     return put(L"Quality", kQualityKeys[int(s.quality)]) && put(L"Device", s.device) &&
            put(L"Tune", kTuneKeys[int(s.tune)]) && put(L"Extra", s.extra) && put(L"ShowLog", s.showLog ? L"1" : L"0") &&
-           put(L"MaxEffort", s.maxEffort ? L"1" : L"0") && put(L"AudioCodec", kAacKeys[int(s.aacKind)]) &&
+           put(L"Speed", kSpeedKeys[int(s.speed)]) && put(L"MaxEffort", s.speed == Speed::Max ? L"1" : L"0") &&put(L"AudioCodec", kAacKeys[int(s.aacKind)]) &&
            put(L"AudioKbps", std::to_wstring(s.audioKbps)) && put(L"TargetSizeMB", MbText(s.targetSizeMB));
 }
 

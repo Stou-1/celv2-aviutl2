@@ -10,12 +10,14 @@ namespace celv2 {
 
 enum class Quality { High, Standard, Small };
 enum class Tune { None, Animation, Film, Still };
+enum class Speed { Fast, Standard, Max };  // the 速度 list's order
 
 struct Settings {
     Quality quality = Quality::Standard;
     std::wstring device;  // --device value; empty = auto
     Tune tune = Tune::None;
-    bool maxEffort = false;  // --preset max: speed ignored for size, qindex kept (the GUI's 速度 "とても遅い（小さく）")
+    // The GUI's 速度: 速い = --preset fast, とても遅い（小さく） = --preset max (speed ignored for size); qindex kept by both.
+    Speed speed = Speed::Standard;
     std::wstring extra;   // extra celv2enc options, appended last so that they win over the presets
     bool showLog = true;  // the information window while an output runs
     AacKind aacKind = AacKind::LC;  // with audioKbps, one of AacChoices() (aac.h)

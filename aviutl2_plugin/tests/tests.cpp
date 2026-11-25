@@ -143,11 +143,25 @@ static void TestEncoderArgsDeviceTune() {
 static void TestEncoderArgsMaxEffort() {
     Settings s;
     s.tune = Tune::Animation;
-    s.maxEffort = true;
+    s.speed = Speed::Max;
     s.extra = L"--bq 20";
     CHECK(EncoderArgs(s, L"t.ivf") == (V{ L"-i", L"-", L"-o", L"t.ivf", L"--colour", L"709", L"--range", L"limited", L"--progress",
                                           L"--qindex", L"170", L"--refs", L"7", L"--tune", L"animation",
                                           L"--preset", L"max", L"--workers", L"auto", L"--priority", L"below", L"--bq", L"20" }));
+    // 速い: --preset fast in the same place, and one --preset only (none for 標準); --preset in the extra options comes last and wins.
+    s.speed = Speed::Fast;
+    s.extra = L"--preset max";
+    V f = EncoderArgs(s, L"t.ivf");
+    CHECK(f == (V{ L"-i", L"-", L"-o", L"t.ivf", L"--colour", L"709", L"--range", L"limited", L"--progress",
+                   L"--qindex", L"170", L"--refs", L"7", L"--tune", L"animation",
+                   L"--preset", L"fast", L"--workers", L"auto", L"--priority", L"below", L"--preset", L"max" }));
+    s.extra.clear();
+    for (Speed sp : { Speed::Fast, Speed::Standard, Speed::Max }) {
+        s.speed = sp;
+        V a = EncoderArgs(s, L"t.ivf");
+        CHECK_EQ(size_t(std::count(a.begin(), a.end(), std::wstring(L"--preset"))), size_t(sp == Speed::Standard ? 0 : 1));
+    }
+    s.speed = Speed::Max;
     s.quality = Quality::High;
     CHECK(EncoderArgs(s, L"t.ivf")[10] == L"60");
 }
@@ -156,7 +170,7 @@ static void TestEncoderArgsMaxEffort() {
 // A set 場面ごとの並列 or CPU の優先度 replaces the GUI's default rather than repeating the option.
 static void TestEncoderArgsAdvanced() {
     Settings s;
-    s.maxEffort = true;
+    s.speed = Speed::Max;
     s.extra = L"--bq 20";
     s.advanced = { { L"priority", L"normal" }, { L"workers", L"2" }, { L"cdef", L"0" }, { L"bframes", L"3" }, { L"kq", L"" },
                    { L"tile-columns", L"1" } };
@@ -274,7 +288,9 @@ static void TestConfigText() {
     CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / 静止画多め"));
     s.tune = Tune::Animation;
     CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ"));
-    s.maxEffort = true;
+    s.speed = Speed::Fast;
+    CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / 速い"));
+    s.speed = Speed::Max;
     s.extra = L"--x 1";
     CHECK_EQ(ConfigText(s), std::wstring(L"小容量 / gpu / アニメ / とても遅い +追加"));
     s.advanced = { { L"kq", L"" } };
@@ -305,7 +321,7 @@ static void TestIniRoundTrip() {
     std::wstring dir = TempDir(L"設定 テスト");
     std::wstring ini = dir + L"\\sub\\settings.ini";
     Settings d = LoadSettings(ini);  // missing file: defaults
-    CHECK(d.quality == Quality::Standard && d.device.empty() && d.tune == Tune::None && d.extra.empty() && d.showLog && !d.maxEffort && d.audioKbps == 192);
+    CHECK(d.quality == Quality::Standard && d.device.empty() && d.tune == Tune::None && d.extra.empty() && d.showLog && d.speed == Speed::Standard && d.audioKbps == 192);
     CHECK_EQ(d.targetSizeMB, 0.0);  // サイズ指定 off by default
     Settings s;
     s.quality = Quality::Small;
@@ -313,7 +329,7 @@ static void TestIniRoundTrip() {
     s.tune = Tune::Still;
     s.extra = L"--bq 20 --mdcv \"G(1,2)\"";
     s.showLog = false;
-    s.maxEffort = true;
+    s.speed = Speed::Max;
     s.advanced = { { L"grain", L"10" }, { L"workers", L"2" }, { L"kq", L"-8" }, { L"bq", L"" } };
     s.aacKind = AacKind::HEv2;
     s.audioKbps = 32;
@@ -323,7 +339,7 @@ static void TestIniRoundTrip() {
     CHECK_EQ(r.targetSizeMB, 8.5);
     CHECK(r.aacKind == AacKind::HEv2);
     CHECK_EQ(r.audioKbps, 32);
-    CHECK(r.maxEffort);
+    CHECK(r.speed == Speed::Max);
     CHECK(r.advanced == (std::map<std::wstring, std::wstring>{ { L"grain", L"10" }, { L"workers", L"2" }, { L"kq", L"-8" } }));
     CHECK(r.quality == Quality::Small);
     CHECK_EQ(r.device, s.device);
@@ -334,7 +350,17 @@ static void TestIniRoundTrip() {
     CHECK(SaveSettings(s, ini));
     CHECK(LoadSettings(ini).aacKind == AacKind::LC && LoadSettings(ini).audioKbps == 192);
     CHECK(SaveSettings(Settings(), ini));  // saving again overwrites
-    CHECK(!LoadSettings(ini).maxEffort);
+    CHECK(LoadSettings(ini).speed == Speed::Standard);
+    s.speed = Speed::Fast;
+    CHECK(SaveSettings(s, ini));
+    CHECK(LoadSettings(ini).speed == Speed::Fast);
+    // An ini from before 速い has MaxEffort only: 1 = とても遅い, 0 = 標準.
+    CHECK(WritePrivateProfileStringW(L"celv2", L"Speed", nullptr, ini.c_str()));
+    CHECK(WritePrivateProfileStringW(L"celv2", L"MaxEffort", L"1", ini.c_str()));
+    CHECK(LoadSettings(ini).speed == Speed::Max);
+    CHECK(WritePrivateProfileStringW(L"celv2", L"MaxEffort", L"0", ini.c_str()));
+    CHECK(LoadSettings(ini).speed == Speed::Standard);
+    CHECK(SaveSettings(Settings(), ini));
     CHECK_EQ(LoadSettings(ini).targetSizeMB, 0.0);
     CHECK(WritePrivateProfileStringW(L"celv2", L"TargetSizeMB", L"0.04", ini.c_str()));
     CHECK_EQ(LoadSettings(ini).targetSizeMB, 0.0);  // under 0.05 in the ini: off, as anything not taken
@@ -352,13 +378,14 @@ static void TestOptionNamesExist() {
     for (Quality q : { Quality::High, Quality::Standard, Quality::Small })
         for (Tune t : { Tune::None, Tune::Animation, Tune::Film, Tune::Still })
             for (const wchar_t* dev : { L"", L"cpu" })
-                for (bool maxEffort : { false, true }) {
+                for (Speed sp : { Speed::Fast, Speed::Standard, Speed::Max }) {
                     Settings s;
-                    s.quality = q; s.tune = t; s.device = dev; s.maxEffort = maxEffort;
+                    s.quality = q; s.tune = t; s.device = dev; s.speed = sp;
                     for (const auto& a : EncoderArgs(s, L"t.ivf", { 2, L"s.stats", 1000 }))
                         if (a.size() > 1 && a[0] == L'-') names.insert(a);
                 }
-    CHECK(main.find("a.preset != \"max\"") != std::string::npos);  // max is still the one --preset value
+    // The --preset values the plugin passes (速い / とても遅い) are the ones celv2enc takes.
+    CHECK(main.find("a.preset != \"max\" && a.preset != \"fast\"") != std::string::npos);
     for (const auto& o : AdvancedOptions()) names.insert(std::wstring(L"--") + o.name);
     for (const auto& n : names) {
         std::string k = "k == \"" + CheckShow(n) + "\"";

@@ -75,7 +75,7 @@ INT_PTR CALLBACK Proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
             AddItems(dlg, IDC_QUALITY, { L"高画質", L"標準", L"小容量" }, int(st->s->quality));
             AddItems(dlg, IDC_TUNE, { L"なし", L"アニメ", L"実写", L"静止画多め" }, int(st->s->tune));
-            AddItems(dlg, IDC_SPEED, { L"標準", L"とても遅い（小さく）" }, st->s->maxEffort ? 1 : 0);
+            AddItems(dlg, IDC_SPEED, { L"速い", L"標準", L"とても遅い（小さく）" }, int(st->s->speed));
             for (auto& c : AacChoices()) {
                 LRESULT i = SendDlgItemMessageW(dlg, IDC_AUDIOKBPS, CB_ADDSTRING, 0,
                                                 reinterpret_cast<LPARAM>(AacChoiceName(c.kind, c.kbps).c_str()));
@@ -109,7 +109,7 @@ INT_PTR CALLBACK Proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                     st->s->tune = Tune(SendDlgItemMessageW(dlg, IDC_TUNE, CB_GETCURSEL, 0, 0));
                     st->s->extra = GetText(dlg, IDC_EXTRA);
                     st->s->showLog = IsDlgButtonChecked(dlg, IDC_SHOWLOG) == BST_CHECKED;
-                    st->s->maxEffort = SendDlgItemMessageW(dlg, IDC_SPEED, CB_GETCURSEL, 0, 0) == 1;
+                    st->s->speed = Speed(SendDlgItemMessageW(dlg, IDC_SPEED, CB_GETCURSEL, 0, 0));
                     st->s->advanced = st->advanced;
                     {
                         LRESULT a = SendDlgItemMessageW(dlg, IDC_AUDIOKBPS, CB_GETCURSEL, 0, 0);
