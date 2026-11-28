@@ -66,9 +66,9 @@ void Init(HWND dlg, State* st) {
         if (o.kind == OptKind::Int || o.kind == OptKind::Real || o.kind == OptKind::IntOrAuto) {
             r.control = Make(dlg, WS_EX_CLIENTEDGE, L"EDIT", value, WS_TABSTOP | ES_AUTOHSCROLL, 170, y, 80, 12);
             r.hint = Make(dlg, 0, L"STATIC", std::wstring(L"既定: ") + o.def, SS_LEFT, 256, y + 1, 92, 15);
-        } else if (o.kind == OptKind::Check) {  // its text, the GUI's note, runs on to a second line (the tab's last row)
+        } else if (o.kind == OptKind::Check) {  // its text, the GUI's note, runs on to further lines (the tab's last row)
             r.control = Make(dlg, 0, L"BUTTON", ChoiceItems(o)[0].second, WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE | BS_TOP,
-                             170, y, 176, 24);
+                             170, y, 176, 34);
             SendMessageW(r.control, BM_SETCHECK, value == L"1" ? BST_CHECKED : BST_UNCHECKED, 0);
         } else {
             r.control = Make(dlg, 0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 170, y - 1, 120, 100);

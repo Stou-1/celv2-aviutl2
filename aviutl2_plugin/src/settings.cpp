@@ -68,7 +68,7 @@ const std::vector<AdvancedOption>& AdvancedOptions() {
         { L"workers", L"場面ごとの並列", 3, K::Choice, 0, 0, L"自動", L"1=1|2=2|4=4" },
         { L"priority", L"CPU の優先度", 3, K::Choice, 0, 0, L"ほかのソフトを優先", L"normal=通常" },
         { L"profile", L"処理時間を測定する", 3, K::Check, 0, 0, L"オフ",
-          L"1=オン = 終わりに処理時間の内訳をログに出す。少し遅くなる。出力は同じ" },
+          L"1=オン = 終わりに処理時間の内訳を情報ウインドウに出す。約 2 割遅くなる。出力は同じ" },
     };
     return options;
 }

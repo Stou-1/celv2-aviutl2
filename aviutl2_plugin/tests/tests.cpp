@@ -285,7 +285,7 @@ static void TestAdvancedCheck() {
           labels[17] == L"処理時間を測定する");
     CHECK(AdvancedOptions()[17].tab == 3);  // 速度・処理, after CPU の優先度
     CHECK(ChoiceItems(AdvancedOptions()[17]) ==
-          (std::vector<std::pair<std::wstring, std::wstring>>{ { L"1", L"オン = 終わりに処理時間の内訳をログに出す。少し遅くなる。出力は同じ" } }));
+          (std::vector<std::pair<std::wstring, std::wstring>>{ { L"1", L"オン = 終わりに処理時間の内訳を情報ウインドウに出す。約 2 割遅くなる。出力は同じ" } }));
     CHECK(AdvancedTabs().size() == 4 && std::wstring(AdvancedTabs()[0]) == L"画質" && std::wstring(AdvancedTabs()[3]) == L"速度・処理");
     for (const auto& o : AdvancedOptions()) CHECK(o.tab >= 0 && o.tab < int(AdvancedTabs().size()));
 }
