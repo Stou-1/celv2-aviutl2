@@ -4,7 +4,7 @@
 
 LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
 
-IDD_CONFIG DIALOGEX 0, 0, 320, 190
+IDD_CONFIG DIALOGEX 0, 0, 320, 210
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "CelV2 の出力設定"
 FONT 9, "MS Shell Dlg"
@@ -14,22 +14,23 @@ BEGIN
     LTEXT           "内容", -1, 8, 28, 70, 10
     COMBOBOX        IDC_TUNE, 80, 26, 100, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON      "詳細設定...", IDC_ADVANCED, 190, 25, 70, 14
-    LTEXT           "速度", -1, 8, 46, 70, 10
-    COMBOBOX        IDC_SPEED, 80, 44, 100, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "サイズ指定", -1, 8, 64, 70, 10
-    EDITTEXT        IDC_TARGETSIZE, 80, 62, 50, 14, ES_AUTOHSCROLL
-    LTEXT           "MB（0 = オフ）", -1, 134, 64, 100, 10
-    LTEXT           "", IDC_TARGETNOTE, 80, 78, 232, 10
-    LTEXT           "判定の場所", -1, 8, 94, 70, 10
-    COMBOBOX        IDC_DEVICE, 80, 92, 232, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "音声", -1, 8, 112, 70, 10
-    COMBOBOX        IDC_AUDIOKBPS, 80, 110, 100, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "追加オプション", -1, 8, 130, 70, 10
-    EDITTEXT        IDC_EXTRA, 80, 128, 232, 14, ES_AUTOHSCROLL
-    LTEXT           "celv2enc のオプションをそのまま渡します（例: --bq 20）。", -1, 80, 145, 232, 10
-    AUTOCHECKBOX    "書き出しの間、情報ウインドウを表示する", IDC_SHOWLOG, 80, 158, 232, 10
-    DEFPUSHBUTTON   "OK", IDOK, 206, 172, 50, 14
-    PUSHBUTTON      "キャンセル", IDCANCEL, 262, 172, 50, 14
+    LTEXT           "アニメは 内容＝アニメ を選んでください（実写向けの圧縮ツールが自動で切れます）", -1, 80, 42, 232, 18
+    LTEXT           "速度", -1, 8, 66, 70, 10
+    COMBOBOX        IDC_SPEED, 80, 64, 100, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "サイズ指定", -1, 8, 84, 70, 10
+    EDITTEXT        IDC_TARGETSIZE, 80, 82, 50, 14, ES_AUTOHSCROLL
+    LTEXT           "MB（0 = オフ）", -1, 134, 84, 100, 10
+    LTEXT           "", IDC_TARGETNOTE, 80, 98, 232, 10
+    LTEXT           "判定の場所", -1, 8, 114, 70, 10
+    COMBOBOX        IDC_DEVICE, 80, 112, 232, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "音声", -1, 8, 132, 70, 10
+    COMBOBOX        IDC_AUDIOKBPS, 80, 130, 100, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "追加オプション", -1, 8, 150, 70, 10
+    EDITTEXT        IDC_EXTRA, 80, 148, 232, 14, ES_AUTOHSCROLL
+    LTEXT           "celv2enc のオプションをそのまま渡します（例: --bq 20）。", -1, 80, 165, 232, 10
+    AUTOCHECKBOX    "書き出しの間、情報ウインドウを表示する", IDC_SHOWLOG, 80, 178, 232, 10
+    DEFPUSHBUTTON   "OK", IDOK, 206, 192, 50, 14
+    PUSHBUTTON      "キャンセル", IDCANCEL, 262, 192, 50, 14
 END
 
 // The rows on the tabs are made in advanced.cpp from settings.cpp's AdvancedOptions().
