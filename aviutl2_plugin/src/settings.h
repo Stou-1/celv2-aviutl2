@@ -37,6 +37,7 @@ enum class OptKind {
     Int,        // lo..hi
     Real,       // lo..hi
     IntOrAuto,  // "auto" or lo..hi
+    Check,      // a check box: "1" = on (choices' one item, "1=its text"); passes the option with EncoderArgs' value
 };
 struct AdvancedOption {
     const wchar_t* name;     // the option without "--"

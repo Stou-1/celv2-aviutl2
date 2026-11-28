@@ -67,6 +67,8 @@ const std::vector<AdvancedOption>& AdvancedOptions() {
         { L"parallel-b", L"B フレームの並列処理", 3, K::Choice, 0, 0, L"自動", L"1=する|0=しない" },
         { L"workers", L"場面ごとの並列", 3, K::Choice, 0, 0, L"自動", L"1=1|2=2|4=4" },
         { L"priority", L"CPU の優先度", 3, K::Choice, 0, 0, L"ほかのソフトを優先", L"normal=通常" },
+        { L"profile", L"処理時間を測定する", 3, K::Check, 0, 0, L"オフ",
+          L"1=オン = 終わりに処理時間の内訳をログに出す。少し遅くなる。出力は同じ" },
     };
     return options;
 }
@@ -76,7 +78,8 @@ std::vector<std::pair<std::wstring, std::wstring>> ChoiceItems(const AdvancedOpt
     switch (o.kind) {
         case OptKind::Switch: r = { { L"1", L"出す" } }; break;
         case OptKind::OnOff: r = { { L"1", L"オン" }, { L"0", L"オフ" } }; break;
-        case OptKind::Choice: {
+        case OptKind::Choice:
+        case OptKind::Check: {
             std::wstring c = o.choices;
             for (size_t pos = 0; pos <= c.size();) {
                 size_t bar = c.find(L'|', pos);
@@ -100,6 +103,7 @@ std::wstring CheckAdvanced(const AdvancedOption& o, const std::wstring& value) {
         case OptKind::Switch:
         case OptKind::OnOff:
         case OptKind::Choice:
+        case OptKind::Check:
             for (auto& c : ChoiceItems(o))
                 if (c.first == v) return L"";
             return L"選べない値です: " + v;
@@ -115,6 +119,9 @@ std::wstring CheckAdvanced(const AdvancedOption& o, const std::wstring& value) {
                (o.kind == OptKind::IntOrAuto ? L"か auto" : L"") + L"を入れてください: " + v;
     return L"";
 }
+
+// 処理時間を測定する's --profile level (celv2enc: 1 CPU time by stage, 2 and the GPU's by kernel, 3 and the RD pass's parts).
+constexpr int kProfileLevel = 2;
 
 std::vector<std::wstring> EncoderArgs(const Settings& s, const std::wstring& ivf, const PassArgs& pass) {
     std::vector<std::wstring> a = { L"-i", L"-", L"-o", ivf, L"--colour", L"709", L"--range", L"limited", L"--progress" };
@@ -133,9 +140,10 @@ std::vector<std::wstring> EncoderArgs(const Settings& s, const std::wstring& ivf
     if (unset(L"priority")) a.insert(a.end(), { L"--priority", L"below" });
     for (const auto& o : AdvancedOptions()) {
         auto it = s.advanced.find(o.name);
-        if (it == s.advanced.end() || Blank(it->second)) continue;
+        if (it == s.advanced.end() || Blank(it->second) || (o.kind == OptKind::Check && Trim(it->second) != L"1")) continue;
         a.push_back(std::wstring(L"--") + o.name);
-        if (o.kind != OptKind::Switch) a.push_back(Trim(it->second));
+        if (o.kind == OptKind::Check) a.push_back(std::to_wstring(kProfileLevel));  // the one check box: --profile
+        else if (o.kind != OptKind::Switch) a.push_back(Trim(it->second));
     }
     for (auto& e : SplitArgs(s.extra)) a.push_back(e);
     if (pass.pass) a.insert(a.end(), { L"--pass", std::to_wstring(pass.pass), L"--stats", pass.stats });

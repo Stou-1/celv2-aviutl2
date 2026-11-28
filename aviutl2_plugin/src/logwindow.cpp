@@ -1,5 +1,7 @@
 #include "logwindow.h"
 
+#include <algorithm>
+
 namespace celv2 {
 
 namespace {
@@ -34,6 +36,7 @@ void LogWindow::Open() {
     {
         std::lock_guard<std::mutex> lock(mu_);
         lines_.clear();
+        inProfile_ = false;
         status_.clear();
     }
     Changed();
@@ -49,8 +52,14 @@ void LogWindow::Line(const std::wstring& line) {
     }
     {
         std::lock_guard<std::mutex> lock(mu_);
-        lines_.push_back(l);
-        if (lines_.size() > kMaxLines) lines_.pop_front();
+        if (line == L"celv2: profile begin") inProfile_ = true;
+        lines_.push_back({ l, inProfile_ });
+        if (line == L"celv2: profile end") inProfile_ = false;
+        if (lines_.size() > kMaxLines) {
+            // The oldest line but those of a summary (サイズ指定's pass 1 has one, followed by pass 2's frame lines).
+            auto old = std::find_if(lines_.begin(), lines_.end(), [](const auto& x) { return !x.second; });
+            lines_.erase(old == lines_.end() ? lines_.begin() : old);
+        }
     }
     Changed();
 }
@@ -74,15 +83,19 @@ void LogWindow::Changed() {
     PostMessageW(h, kRefresh, 0, 0);
 }
 
-void LogWindow::Refresh() {
+std::wstring LogWindow::Text() {
+    std::lock_guard<std::mutex> lock(mu_);
     std::wstring text;
+    for (auto& l : lines_) text += l.first + L"\r\n";
+    return text + status_;
+}
+
+void LogWindow::Refresh() {
     {
         std::lock_guard<std::mutex> lock(mu_);
         pending_ = false;
-        for (auto& l : lines_) text += l + L"\r\n";
-        text += status_;
     }
-    SetWindowTextW(edit_, text.c_str());
+    SetWindowTextW(edit_, Text().c_str());
     int n = GetWindowTextLengthW(edit_);
     SendMessageW(edit_, EM_SETSEL, n, n);
     SendMessageW(edit_, EM_SCROLLCARET, 0, 0);

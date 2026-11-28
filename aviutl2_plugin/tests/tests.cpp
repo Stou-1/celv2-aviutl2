@@ -180,6 +180,23 @@ static void TestEncoderArgsAdvanced() {
                                           L"--priority", L"normal", L"--bq", L"20" }));
 }
 
+// 処理時間を測定する: --profile with its level (settings.cpp's kProfileLevel, 2) after CPU の優先度, only when on ("1",
+// as the check box saves it).
+static void TestEncoderArgsProfile() {
+    Settings s;
+    s.extra = L"--bq 20";
+    const V off = EncoderArgs(s, L"t.ivf");
+    CHECK(std::find(off.begin(), off.end(), L"--profile") == off.end());
+    for (const wchar_t* v : { L"", L"0", L"2" }) {
+        s.advanced = { { L"profile", v } };
+        CHECK(EncoderArgs(s, L"t.ivf") == off);
+    }
+    s.advanced = { { L"profile", L"1" }, { L"priority", L"normal" } };
+    CHECK(EncoderArgs(s, L"t.ivf") == (V{ L"-i", L"-", L"-o", L"t.ivf", L"--colour", L"709", L"--range", L"limited", L"--progress",
+                                          L"--qindex", L"170", L"--refs", L"7", L"--workers", L"auto",
+                                          L"--priority", L"normal", L"--profile", L"2", L"--bq", L"20" }));
+}
+
 // サイズ指定: off (0) passes exactly what it did before; the passes add their options after everything else (the extra
 // options included), as the GUI's EncodeArgs does.
 static void TestEncoderArgsPasses() {
@@ -256,14 +273,19 @@ static void TestAdvancedCheck() {
     CHECK(ok(L"deblock-delta", L"-16") && bad(L"deblock-delta", L"16"));
     CHECK(ok(L"cdef", L"0") && ok(L"cdef", L"1") && bad(L"cdef", L"2"));
     CHECK(ok(L"parallel-b", L"0") && bad(L"parallel-b", L"auto"));
+    CHECK(ok(L"profile", L"1") && bad(L"profile", L"0") && bad(L"profile", L"2"));
     // The GUI's rows only, with the GUI's names (gui/CelV2.Ui/AdvancedDialog.cs).
     std::vector<std::wstring> names, labels;
     for (const auto& o : AdvancedOptions()) names.push_back(o.name), labels.push_back(o.label);
     CHECK(names == (std::vector<std::wstring>{ L"qindex", L"keyint", L"scenecut", L"bframes", L"refs", L"bq", L"aq", L"kq",
                                                L"deblock-delta", L"cdef", L"grain", L"tile-columns", L"tile-rows", L"threads",
-                                               L"parallel-b", L"workers", L"priority" }));
+                                               L"parallel-b", L"workers", L"priority", L"profile" }));
     CHECK(labels[1] == L"キーフレーム間隔（枚）" && labels[5] == L"B フレームの qindex 差" && labels[8] == L"デブロック強度" &&
-          labels[14] == L"B フレームの並列処理" && labels[15] == L"場面ごとの並列" && labels[16] == L"CPU の優先度");
+          labels[14] == L"B フレームの並列処理" && labels[15] == L"場面ごとの並列" && labels[16] == L"CPU の優先度" &&
+          labels[17] == L"処理時間を測定する");
+    CHECK(AdvancedOptions()[17].tab == 3);  // 速度・処理, after CPU の優先度
+    CHECK(ChoiceItems(AdvancedOptions()[17]) ==
+          (std::vector<std::pair<std::wstring, std::wstring>>{ { L"1", L"オン = 終わりに処理時間の内訳をログに出す。少し遅くなる。出力は同じ" } }));
     CHECK(AdvancedTabs().size() == 4 && std::wstring(AdvancedTabs()[0]) == L"画質" && std::wstring(AdvancedTabs()[3]) == L"速度・処理");
     for (const auto& o : AdvancedOptions()) CHECK(o.tab >= 0 && o.tab < int(AdvancedTabs().size()));
 }
@@ -364,6 +386,20 @@ static void TestIniRoundTrip() {
     CHECK_EQ(LoadSettings(ini).targetSizeMB, 0.0);
     CHECK(WritePrivateProfileStringW(L"celv2", L"TargetSizeMB", L"0.04", ini.c_str()));
     CHECK_EQ(LoadSettings(ini).targetSizeMB, 0.0);  // under 0.05 in the ini: off, as anything not taken
+    // 処理時間を測定する: saved as opt-profile; the released v1.0.0's ini (its keys only, no opt-profile) loads with it off.
+    s.advanced = { { L"profile", L"1" } };
+    CHECK(SaveSettings(s, ini));
+    CHECK(LoadSettings(ini).advanced == s.advanced);
+    const std::wstring old = dir + L"\\v1.0.0.ini";
+    for (auto kv : { std::pair<const wchar_t*, const wchar_t*>{ L"opt-priority", L"\"normal\"" }, { L"Quality", L"\"high\"" },
+                     { L"Device", L"\"\"" }, { L"Tune", L"\"none\"" }, { L"Extra", L"\"\"" }, { L"ShowLog", L"\"1\"" },
+                     { L"MaxEffort", L"\"0\"" }, { L"AudioCodec", L"\"aac\"" }, { L"AudioKbps", L"\"192\"" },
+                     { L"TargetSizeMB", L"\"0\"" } })
+        CHECK(WritePrivateProfileStringW(L"celv2", kv.first, kv.second, old.c_str()));
+    Settings o = LoadSettings(old);
+    CHECK(o.quality == Quality::High && o.advanced == (std::map<std::wstring, std::wstring>{ { L"priority", L"normal" } }));
+    V oa = EncoderArgs(o, L"t.ivf");
+    CHECK(std::find(oa.begin(), oa.end(), L"--profile") == oa.end());
     RemoveTree(dir);
 }
 
@@ -623,6 +659,34 @@ static void TestLineSplitter() {
     CHECK(got == (std::vector<std::string>{ "abc", "de", "f" }));
     sp.Flush();  // nothing left
     CHECK_EQ(got.size(), size_t(3));
+}
+
+// The information window keeps celv2enc's --profile summaries whole past its 3000 lines (サイズ指定: pass 1's, then
+// pass 2's frame lines and its own), fed as encode.cpp feeds it: celv2enc's bytes split into lines. No window (no Open).
+static void TestLogWindowKeepsProfile() {
+    const std::string block = "celv2: profile begin\nwall                   9.2 s   4 frames, 2297 ms a frame\n"
+                              "CPU by stage (% of the process CPU)\n  alt q              20.8 %\n  other              14.5 %\n"
+                              "top wait          coder rows (wait for the RD pass's rows), 92 % of the frame wall\ncelv2: profile end\n";
+    std::string bytes = "> celv2enc --profile 2\n" + block;
+    for (int i = 0; i < 3500; i++) bytes += "celv2: frame " + std::to_string(i) + " C\n";
+    bytes += block + "speed: 4 frames";
+    LogWindow& w = LogWindow::Get();
+    LineSplitter sp([&](const std::string& l) { w.Line(std::wstring(l.begin(), l.end())); });
+    for (size_t p = 0; p < bytes.size(); p += 4096) sp.Feed(bytes.data() + p, std::min<size_t>(4096, bytes.size() - p));
+    sp.Flush();
+    std::wstring t = w.Text(), b;
+    for (char c : block) b += c == '\n' ? std::wstring(L"\r\n") : std::wstring(1, wchar_t(c));
+    const size_t first = t.find(b);
+    CHECK(first == 0);  // pass 1's, now the oldest lines
+    CHECK(first != std::wstring::npos && t.find(b, first + 1) != std::wstring::npos);
+    CHECK_EQ(size_t(std::count(t.begin(), t.end(), L'\n')), size_t(3000));  // 3000 lines, each with its \r\n (no status line)
+    // 3516 lines: the oldest 516 but the summary's gone, the command line and frames 0-514.
+    CHECK(t.find(L"celv2: frame 514 C\r\n") == std::wstring::npos && t.find(L"\r\ncelv2: frame 515 C\r\n") != std::wstring::npos);
+    // A summary that never ends keeps no more than 3000 lines either.
+    w.Line(L"celv2: profile begin");
+    for (int i = 0; i < 3100; i++) w.Line(L"x");
+    t = w.Text();
+    CHECK_EQ(size_t(std::count(t.begin(), t.end(), L'\n')), size_t(3000));
 }
 
 static void TestElapsedText() {
@@ -1553,6 +1617,7 @@ int wmain(int argc, wchar_t** argv) {
     TestEncoderArgsDeviceTune();
     TestEncoderArgsMaxEffort();
     TestEncoderArgsAdvanced();
+    TestEncoderArgsProfile();
     TestEncoderArgsPasses();
     TestSizeHelpers();
     TestAdvancedCheck();
@@ -1568,6 +1633,7 @@ int wmain(int argc, wchar_t** argv) {
     TestAddAudioBad();
     TestQuoteArg();
     TestLineSplitter();
+    TestLogWindowKeepsProfile();
     TestElapsedText();
     TestProgressText();
     TestChildOnOutput();

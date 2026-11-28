@@ -143,7 +143,7 @@ $testObjs = @($objs | ForEach-Object { $_ -replace '\\settings\.obj$', '\setting
 & $link /nologo /DLL "/OUT:$bin\celv2.auo2" "/IMPLIB:$obj\celv2.lib" @objs @libs; Run 'link celv2.auo2'
 & $link /nologo /DLL "/OUT:$bin\celv2_test.auo2" "/IMPLIB:$obj\celv2_test.lib" @testObjs @libs; Run 'link celv2_test.auo2'
 & $link /nologo "/OUT:$bin\tests.exe" @testObjs "$obj\tests.obj" @libs; Run 'link tests.exe'
-& $link /nologo "/OUT:$bin\host.exe" "$obj\host.obj"; Run 'link host.exe'
+& $link /nologo "/OUT:$bin\host.exe" "$obj\host.obj" user32.lib; Run 'link host.exe'
 if ([IO.File]::ReadAllText("$bin\celv2.auo2", [Text.Encoding]::Unicode).Contains('CELV2_AVIUTL2_INI')) { Fail 'celv2.auo2 reads CELV2_AVIUTL2_INI' }
 Write-Host "build_aviutl2_plugin: $bin\celv2.auo2"
 

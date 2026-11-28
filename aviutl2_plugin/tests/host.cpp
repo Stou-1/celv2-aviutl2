@@ -1,5 +1,6 @@
-// host.exe <plugin.auo2> <out.mp4> <width> <height> <frames> <fps> [device] [extra options] [target MB]: a stand-in for
-// AviUtl2 (target MB: サイズ指定, default 0 = off).
+// host.exe <plugin.auo2> <out.mp4> <width> <height> <frames> <fps> [device] [extra options] [target MB] [profile]: a
+// stand-in for AviUtl2 (target MB: サイズ指定, default 0 = off; profile 1: 処理時間を測定する on, with the information
+// window shown and its text written to <out.mp4>.info.txt in UTF-8 at the end).
 // Loads the plugin DLL, takes its table through GetOutputPluginTable and calls func_output with a moving
 // gradient (PA64) and a 1 kHz stereo sine at 48 kHz (PCM16) for the whole length. The settings come from an
 // ini next to the output (CELV2_AVIUTL2_INI), so the user's own settings are neither read nor changed; only
@@ -67,7 +68,9 @@ int wmain(int argc, wchar_t** argv) {
     std::wstring ini = out + L".ini";
     DeleteFileW(ini.c_str());
     WritePrivateProfileStringW(L"celv2", L"Device", argc > 7 ? argv[7] : L"", ini.c_str());
-    WritePrivateProfileStringW(L"celv2", L"ShowLog", L"0", ini.c_str());
+    const bool profile = argc > 10 && std::wstring(argv[10]) == L"1";
+    WritePrivateProfileStringW(L"celv2", L"ShowLog", profile ? L"1" : L"0", ini.c_str());
+    if (profile) WritePrivateProfileStringW(L"celv2", L"opt-profile", L"1", ini.c_str());
     WritePrivateProfileStringW(L"celv2", L"Extra", argc > 8 ? argv[8] : L"", ini.c_str());
     WritePrivateProfileStringW(L"celv2", L"TargetSizeMB", argc > 9 ? argv[9] : L"0", ini.c_str());
     SetEnvironmentVariableW(L"CELV2_AVIUTL2_INI", ini.c_str());
@@ -92,6 +95,15 @@ int wmain(int argc, wchar_t** argv) {
     g_t0 = GetTickCount64();
     bool ok = t->func_output(&o);
     std::printf("func_output: %s in %.1f s\n", ok ? "true" : "false", (GetTickCount64() - g_t0) / 1000.0);
+    if (HWND w = profile ? FindWindowW(L"CelV2Aviutl2LogWindow", nullptr) : nullptr) {
+        SendMessageW(w, WM_APP, 0, 0);  // logwindow.cpp's kRefresh: the window's text brought up to date first
+        HWND edit = FindWindowExW(w, nullptr, L"EDIT", nullptr);
+        std::wstring text(GetWindowTextLengthW(edit) + 1, L'\0');
+        text.resize(GetWindowTextW(edit, &text[0], int(text.size())));
+        std::string u(WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), &u[0], int(u.size()), nullptr, nullptr);
+        if (FILE* f = _wfopen((out + L".info.txt").c_str(), L"wb")) fwrite(u.data(), 1, u.size(), f), fclose(f);
+    }
     DeleteFileW(ini.c_str());
     return ok ? 0 : 1;
 }

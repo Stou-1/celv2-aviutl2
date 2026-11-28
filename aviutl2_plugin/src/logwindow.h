@@ -19,6 +19,7 @@ public:
     void Line(const std::wstring& line) override;
     void Status(const std::wstring& status) override;
     HWND Window() const { return hwnd_; }
+    std::wstring Text();  // what the window shows: the lines, then the status line
 
 private:
     static DWORD WINAPI Thread(void* self);
@@ -27,7 +28,8 @@ private:
     void Refresh();
 
     std::mutex mu_;
-    std::deque<std::wstring> lines_;
+    std::deque<std::pair<std::wstring, bool>> lines_;  // true: in a celv2enc --profile summary, kept past kMaxLines
+    bool inProfile_ = false;
     std::wstring status_;
     bool pending_ = false;
     std::atomic<HWND> hwnd_{ nullptr };
