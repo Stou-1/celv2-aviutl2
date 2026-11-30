@@ -34,7 +34,11 @@ public:
     int Wait(bool (*abort)() = nullptr, bool* aborted = nullptr);
     void Kill();
     std::string Output() const;
-    std::wstring Tail(int lines) const;  // the last non-empty lines, joined by "\n"; UTF-8, else the ANSI code page
+    // The last non-empty lines, joined by "\n"; UTF-8, else the ANSI code page. celv2enc --profile's timing (its
+    // "celv2: profile begin".."end" summary, "celv2enc: profile:" and "celv2enc: vk-times:") is left out, so a
+    // failure shows the error, not the timing printed after it.
+    std::wstring Tail(int lines) const;
+    std::wstring LastLine(const std::wstring& prefix) const;  // the last line starting with prefix, of all the output
 
 private:
     HANDLE process_ = nullptr, stdin_ = nullptr, out_ = nullptr;

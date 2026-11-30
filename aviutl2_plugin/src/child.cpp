@@ -150,27 +150,48 @@ std::string Child::Output() const {
     return text_;
 }
 
-std::wstring Child::Tail(int lines) const {
-    std::string s = Output();
+// The output as lines, without their \r.
+static std::vector<std::wstring> Lines(const std::string& s) {
     // celv2enc and av2_mux run with the UTF-8 code page (their manifests); other tools may write ANSI.
     UINT cp = CP_UTF8;
     int n = MultiByteToWideChar(cp, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), nullptr, 0);
     if (n == 0 && !s.empty()) n = MultiByteToWideChar(cp = CP_ACP, 0, s.data(), int(s.size()), nullptr, 0);
     std::wstring w(n, L'\0');
     MultiByteToWideChar(cp, 0, s.data(), int(s.size()), &w[0], n);
-    std::vector<std::wstring> kept;
-    size_t end = w.size();
-    while (end > 0 && int(kept.size()) < lines) {
-        size_t start = w.rfind(L'\n', end - 1);
-        start = (start == std::wstring::npos) ? 0 : start + 1;
+    std::vector<std::wstring> r;
+    for (size_t start = 0; start < w.size();) {
+        size_t end = w.find(L'\n', start);
+        if (end == std::wstring::npos) end = w.size();
         std::wstring line = w.substr(start, end - start);
-        while (!line.empty() && (line.back() == L'\r' || line.back() == L'\n')) line.pop_back();
-        if (!line.empty()) kept.insert(kept.begin(), line);
-        end = start > 0 ? start - 1 : 0;
+        while (!line.empty() && line.back() == L'\r') line.pop_back();
+        r.push_back(line);
+        start = end + 1;
+    }
+    return r;
+}
+
+std::wstring Child::Tail(int lines) const {
+    const std::vector<std::wstring> all = Lines(Output());
+    std::vector<std::wstring> kept;
+    bool inProfile = false;  // going backwards: from an end marker to its begin marker
+    for (size_t i = all.size(); i-- > 0 && int(kept.size()) < lines;) {
+        const std::wstring& line = all[i];
+        if (line == L"celv2: profile end") inProfile = true;
+        const bool timing =
+            inProfile || line.rfind(L"celv2enc: profile:", 0) == 0 || line.rfind(L"celv2enc: vk-times:", 0) == 0;
+        if (line == L"celv2: profile begin") inProfile = false;
+        if (!line.empty() && !timing) kept.insert(kept.begin(), line);
     }
     std::wstring r;
     for (const auto& l : kept) r += (r.empty() ? L"" : L"\n") + l;
     return r;
+}
+
+std::wstring Child::LastLine(const std::wstring& prefix) const {
+    const std::vector<std::wstring> all = Lines(Output());
+    for (size_t i = all.size(); i-- > 0;)
+        if (all[i].rfind(prefix, 0) == 0) return all[i];
+    return L"";
 }
 
 }  // namespace celv2

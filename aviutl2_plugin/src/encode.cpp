@@ -362,8 +362,9 @@ bool EncodeBody(OUTPUT_INFO* oip, const Settings& s, const std::wstring& dllFold
         if (!RunEncoder(oip, enc, feed, tools.celv2enc, EncoderArgs(s, ivf, { 2, stats, budget }), 1, 2, [] { return true; },
                         report, &code))
             return false;
-        const std::wstring tail = enc.Tail(4);
-        const bool over = code == 3 && tail.find(L"over --target-size") != std::wstring::npos;
+        // --profile prints its timing after the over line, so it is looked for in all the output.
+        const std::wstring overLine = code == 3 ? enc.LastLine(L"celv2enc: over --target-size") : L"";
+        const bool over = !overLine.empty();
         if (code != 0 && !over) { report(Failure(L"celv2enc", code, enc), true); return false; }
         // Over the budget is not yet over the target (the budget counts ContainerBytes, a guess on the safe side): the MP4
         // is made and measured either way.
@@ -379,7 +380,7 @@ bool EncodeBody(OUTPUT_INFO* oip, const Settings& s, const std::wstring& dllFold
             return true;
         }
         DeleteFileW(out.c_str());
-        if (over && tail.find(L"even at qindex 255") != std::wstring::npos) {
+        if (overLine.find(L"even at qindex 255") != std::wstring::npos) {
             report(L"指定サイズに収まりませんでした: いちばん粗い画質（qindex 255）でも映像が " + std::to_wstring(video) +
                    L" バイト、MP4 が " + std::to_wstring(last) + L" バイトになり、指定の " + std::to_wstring(target) +
                    L" バイトを超えます。", true);

@@ -36,6 +36,12 @@ powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Encoder <exe
 - `-Package`：`aviutl2_plugin\dist\CelV2-AviUtl2-<日付>.zip` を作ります。
 - `-DryRun`：引数と見つけた道具（Visual Studio、`-Celv2Src` の HEAD、`_deps` の有無）を表示して、何も作らずに終わります。
 
+## 変更履歴
+
+- v1.1.1：サイズ指定と「処理時間を測定する」を両方オンにすると、2 回目が指定を超えたとき（celv2enc の終了コード 3）を
+  celv2enc の失敗と取り違えて、ファイルを残さずに終わっていたのを直しました（MP4 にまとめて測り、やり直します）。
+  失敗のときに出す celv2enc の最後の行からも、処理時間の測定の行を除きます。
+
 ## ライセンス
 
 The Clear BSD License（[LICENSE](LICENSE)）。CelV2 本体と同じです。

@@ -50,7 +50,7 @@ OUTPUT_PLUGIN_TABLE output_plugin_table = {
     OUTPUT_PLUGIN_TABLE::FLAG_VIDEO | OUTPUT_PLUGIN_TABLE::FLAG_AUDIO,
     L"CelV2 (AV2)",
     L"MP4 (*.mp4)\0*.mp4\0",
-    L"CelV2 AV2 output plugin",
+    L"CelV2 AV2 output plugin v1.1.1",
     func_output,
     func_config,
     func_get_config_text,

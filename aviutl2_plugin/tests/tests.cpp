@@ -757,11 +757,33 @@ static void TestChildTailUtf8() {
     c.Wait();
     CHECK_EQ(c.Tail(1), std::wstring(L"エラー: 出力 先"));
 }
+// Finding 1 of the v0.4.1 review: with --profile the over line and a real error come before 40 timing lines.
+static void TestChildTiming() {
+    for (const wchar_t* last : { L"celv2enc: over --target-size by 5 bytes", L"celv2enc: over --target-size by 5 bytes even at qindex 255",
+                                 L"celv2enc: error: bad input" }) {
+        Child c;
+        std::wstring err;
+        CHECK(c.Start(SelfExe(), { L"--child-echo-timing", L"3", last }, false, &err));
+        CHECK_EQ(c.Wait(), 3);
+        CHECK_EQ(c.LastLine(L"celv2enc: over --target-size"), std::wstring(last).find(L"over") != std::wstring::npos ? std::wstring(last) : L"");
+        CHECK_EQ(c.Tail(2), L"speed: 1 fps\n" + std::wstring(last));
+    }
+}
+
 static void TestChildMissingExe() {
     Child c;
     std::wstring err;
     CHECK(!c.Start(L"C:\\no\\such\\tool.exe", {}, false, &err));
     CHECK(!err.empty());
+}
+
+// 40 lines of celv2enc --profile timing, as it prints them after its last line (vk-times from the engines'
+// destructors, then the summary at exit).
+static void PrintTiming() {
+    for (int i = 0; i < 14; i++) std::fprintf(stderr, "celv2enc: vk-times: engine %d 1.0 ms\n", i);
+    std::fprintf(stderr, "celv2enc: profile: 2\ncelv2: profile begin\n");
+    for (int i = 0; i < 22; i++) std::fprintf(stderr, "  stage %d  1.0 %%\n", i);
+    std::fprintf(stderr, "celv2: profile end\ncelv2enc: vk-times: total 1.0 ms\n");
 }
 
 // Modes the child tests run this exe in.
@@ -774,6 +796,11 @@ static int ChildMode(int argc, wchar_t** argv) {
     }
     if (mode == L"--child-echo-noread") {
         std::fprintf(stderr, "bye\n");
+        return code;
+    }
+    if (mode == L"--child-echo-timing") {  // argv[3], then --profile's timing
+        std::fprintf(stderr, "speed: 1 fps\n%s\n", CheckShow(std::wstring(argv[3])).c_str());
+        PrintTiming();
         return code;
     }
     size_t total = 0, n;
@@ -1222,7 +1249,7 @@ static std::wstring Env(const wchar_t* name) {
 // but in pass 2 CELV2_STUB decides: "over" / "over255" run it as one pass at the preset (so the IVF is that of no
 // サイズ指定) and then exit 3 over --target-size (" even at qindex 255" for over255); "overonce" is "over" while the
 // file CELV2_STUB_ONCE is there (and deletes it); "clean" first runs RemoveStaleTemps on the output's folder as
-// another export starting now would.
+// another export starting now would. With CELV2_STUB_TIMING set, --profile's 40 timing lines follow the over line.
 static int StubMain(int argc, wchar_t** argv) {
     V args(argv + 1, argv + argc);
     const std::wstring mode = Env(L"CELV2_STUB"), real = Env(L"CELV2_STUB_REAL");
@@ -1253,6 +1280,7 @@ static int StubMain(int argc, wchar_t** argv) {
     CloseHandle(pi.hProcess);
     if (code || !over) return int(code);
     std::fprintf(stderr, "celv2enc: over --target-size by 1 bytes%s\n", mode == L"over255" ? " even at qindex 255" : "");
+    if (!Env(L"CELV2_STUB_TIMING").empty()) PrintTiming();
     std::fflush(stderr);
     return 3;
 }
@@ -1302,6 +1330,21 @@ static void TestEncodeTargetStub() {
     CHECK_EQ(g_fetched, 20);
     CHECK(!Exists(out));
     CHECK(NoTempLeft(d));
+
+    // The same two with 処理時間を測定する (--profile 2): its timing after the over line changes nothing.
+    SetEnvironmentVariableW(L"CELV2_STUB_TIMING", L"1");
+    FakeLog lpa;
+    CHECK(run(L"over", free, &lpa));
+    CHECK(g_reports.empty());
+    CHECK_EQ(SizeOf(out), free);
+    CHECK(NoTempLeft(d));
+    FakeLog lpb;
+    CHECK(!run(L"over255", free - 1, &lpb));
+    CHECK(ReportHas(L"いちばん粗い画質（qindex 255）でも映像が "));
+    CHECK(!ReportHas(L"終了コード"));
+    CHECK(!Exists(out));
+    CHECK(NoTempLeft(d));
+    SetEnvironmentVariableW(L"CELV2_STUB_TIMING", nullptr);
 
     FakeLog lc;  // over each time: retries (by celv2enc's excess) until the budget is gone, then the last MP4's size
     CHECK(!run(L"over", free - 1, &lc));
@@ -1639,6 +1682,7 @@ int wmain(int argc, wchar_t** argv) {
     TestChildOnOutput();
     TestChildPipe();
     TestChildEarlyExit();
+    TestChildTiming();
     TestChildMissingExe();
     TestChildTailUtf8();
     TestAacSupported();
