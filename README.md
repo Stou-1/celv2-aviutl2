@@ -5,6 +5,8 @@ AviUtl ExEdit2（AviUtl2）のタイムラインを、[CelV2](https://github.com
 配布 zip はリリースのページにあります。同梱の celv2enc は CelV2 v0.4.0 のリリースの exe（828ada6、PGO、md5 5a656c1bb88e2a608982e78c8e2b3a12）で、
 隣にその exe が使う VC++ ランタイムの DLL（MSVCP140、VCRUNTIME140、VCRUNTIME140_1）を置いています。
 
+**コードは 100% AI 製です。** このプラグインのコード（スクリプトと C++）は、すべて AI（Anthropic の Claude。Claude Code を使用）が書きました。手で書いた行はありません。
+
 ## ビルド
 
 Windows 10 / 11 x64、Visual Studio 2026 の C++ x64 ツール（MSVC。vswhere で探します。`CELV2_VS` でフォルダを指定できます）、PowerShell。
