@@ -1,10 +1,11 @@
-Third-party software in celv2\celv2enc.exe
-==========================================
+Third-party software in celv2\celv2enc.exe and the runtime files next to it
+===========================================================================
 
-celv2enc.exe is CelV2 (BSD 3-Clause Clear License, LICENSE at the top of this package), built with
-MSVC and the static C/C++ runtime (/MT), so it needs no Visual C++ runtime DLL. The version is in
-celv2enc.version.txt next to it. It is statically linked with the libraries below; each license
-text is in licenses\, copied from the source tree that was built.
+celv2enc.exe is CelV2 (BSD 3-Clause Clear License, LICENSE at the top of this package), the file of
+the CelV2 release, built with MSVC and the DLL C/C++ runtime (/MD); the runtime DLLs it needs are
+next to it in celv2\ (app-local, below), so no Visual C++ runtime has to be installed. The version
+and md5 are in celv2enc.version.txt next to it. It is statically linked with the libraries below;
+each license text is in licenses\, copied from the source tree that was built.
 
 AVM (AV2 reference software, v1.0.0, https://github.com/AOMediaCodec/avm)
   BSD 3-Clause Clear License and the Alliance for Open Media Patent License 1.0:
@@ -17,3 +18,8 @@ Code from AVM's third_party folder that AVM builds into its library:
 Vulkan headers (Khronos, Apache-2.0 OR MIT) are compiled in for the GPU path. No Vulkan DLL is
 shipped: celv2enc loads the system's vulkan-1.dll (installed with the GPU driver) at run time, and
 uses the CPU when there is none.
+
+Microsoft Visual C++ runtime (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll in celv2\)
+  Used by celv2enc.exe. Redistributed unchanged from Visual Studio's "VC\Redist" folder, as
+  allowed by Microsoft's Visual Studio license terms for redistributable files.
+  Copyright (c) Microsoft Corporation.

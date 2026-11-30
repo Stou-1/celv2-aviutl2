@@ -9,11 +9,18 @@ AviUtl ExEdit2（AviUtl2）のタイムラインを、[CelV2](https://github.com
 Windows 10 / 11 x64、Visual Studio 2026 の C++ x64 ツール（MSVC。vswhere で探します。`CELV2_VS` でフォルダを指定できます）、PowerShell。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Tools -Celv2Src <dir>] [-Test] [-Package] [-DryRun] [-AvmRoot <dir>] [-Av2Tools <dir>]
+powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Encoder <exe> -EncoderMd5 <md5> -EncoderRev <commit> | -Tools -Celv2Src <dir>] [-Test] [-Package] [-DryRun] [-AvmRoot <dir>] [-Av2Tools <dir>]
 ```
 
 - 引数なし：`aviutl2_plugin\bin\` に `celv2.auo2`、テスト用の `celv2_test.auo2`、`tests.exe`、`host.exe` を作ります。
-- `-Tools`：同梱する `celv2enc.exe` と `av2_mux.exe` を静的 CRT（/MT）で作り、`aviutl2_plugin\bin\celv2\` に置きます。
+- `-Encoder <exe> -EncoderMd5 <md5> -EncoderRev <commit>`：CelV2 のリリースの `celv2enc.exe`（DLL の CRT、/MD）を作り直さずに
+  `aviutl2_plugin\bin\celv2\` に置きます。md5 が `-EncoderMd5` と違えば止まります。その exe が読む VC++ ランタイムの DLL
+  （`msvcp140.dll`、`vcruntime140.dll`、`vcruntime140_1.dll`）を Visual Studio の `VC\Redist\MSVC\<既定の版>\x64\Microsoft.VC*.CRT`
+  から隣にコピーし（CelV2 GUI の `gui\package.ps1` と同じ。DLL は exe の隣のものが読まれる app-local の置き方）、
+  `celv2\celv2enc.version.txt` に commit と md5 を書きます。`-Tools` とは同時に使えません。配布 zip はこちらで作ります。
+  `av2_mux.exe` は前に `-Tools` で作ったものをそのまま使います。
+- `-Tools`：同梱する `celv2enc.exe` と `av2_mux.exe` を静的 CRT（/MT）で作り、`aviutl2_plugin\bin\celv2\` に置きます
+  （この celv2enc は PGO なしの作り直しで、配布するのは `-Encoder` のリリースのものです）。
   - `-Celv2Src`（`-Tools` では必須）：CelV2 の git の作業ツリー（その HEAD を使います）。配布 zip の celv2enc は
     Stou-1/celv2 の v0.3.0 の clone から作りました（`celv2\celv2enc.version.txt` にその commit があります）。
   - `-AvmRoot`：AVM v1.0.0。`-Av2Tools`：av2-tools（ffbcb39 に `aviutl2_plugin\third_party\av2-tools` の 2 つの patch を当てます）。

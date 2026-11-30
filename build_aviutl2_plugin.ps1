@@ -1,9 +1,12 @@
 ﻿# AviUtl2 出力プラグイン（CelV2）のビルドと配布 zip 作り。MSVC（vswhere で探す。CELV2_VS で指定可）。
-# 使い方: powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Tools -Celv2Src <dir>] [-Test] [-Package] [-DryRun]
+# 使い方: powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Encoder <exe> -EncoderMd5 <md5> -EncoderRev <commit> | -Tools -Celv2Src <dir>] [-Test] [-Package] [-DryRun]
 #   既定        : aviutl2_plugin\bin\ に celv2.auo2（配布用）、celv2_test.auo2（host.exe 用: 環境変数 CELV2_AVIUTL2_INI
 #                 の ini を使う）、tests.exe、host.exe を作る
 #   -Tools      : 同梱する celv2enc.exe と av2_mux.exe を静的 CRT（/MT）で作り直し、aviutl2_plugin\bin\celv2\ に置く
 #                 （AVM も /MT で作り直す。初回は 10 分ほど）。ソースはコピーしてから使い、元の場所には書かない
+#   -Encoder    : CelV2 のリリースの celv2enc.exe（/MD）を bin\celv2\ に置く（作り直さない）。-EncoderMd5 と違えば止まる。
+#                 その exe が読む VC++ ランタイムの DLL（msvcp140、vcruntime140、vcruntime140_1）を Visual Studio の
+#                 VC\Redist から隣にコピーし、celv2enc.version.txt に -EncoderRev と md5 を書く。-Tools とは同時に使えない
 #   -Test       : tests.exe を bin\celv2\ の celv2enc / av2_mux で走らせる（-Tools を一度も走らせていなければ、
 #                 オプション名の照合に -Celv2Src の作業ツリーを読むだけ使う。それもなければ SKIP と出す）
 #   -Package    : aviutl2_plugin\dist\CelV2-AviUtl2-<日付>.zip を作る
@@ -11,6 +14,7 @@
 param(
     [switch]$Tools, [switch]$Test, [switch]$Package, [switch]$DryRun,
     [string]$Celv2Src,                           # celv2enc: この git の HEAD を使う（-Tools では必須）
+    [string]$Encoder, [string]$EncoderMd5, [string]$EncoderRev,  # -Encoder: リリースの celv2enc.exe、その md5 と commit
     [string]$AvmRoot = "$HOME\avm",              # AVM v1.0.0（git 管理のファイルと作業ツリーの変更）
     [string]$Av2Tools = "$HOME\av2-tools",       # av2-tools: ffbcb39 + aviutl2_plugin\third_party\av2-tools の 2 つの patch
     [string]$BuildDir = "$env:TEMP\celv2-aviutl2-build")
@@ -27,6 +31,15 @@ if ($Tools) {
     if (-not (Test-Path (Join-Path $AvmRoot 'av2\av2.cmake'))) { Fail "-AvmRoot $AvmRoot is not an AVM tree" }
     if (-not (Test-Path (Join-Path $Av2Tools 'CMakeLists.txt'))) { Fail "-Av2Tools $Av2Tools is not an av2-tools tree" }
 }
+if ($Encoder) {
+    if ($Tools) { Fail '-Encoder and -Tools both write bin\celv2\celv2enc.exe: pass one' }
+    if (-not $EncoderMd5 -or -not $EncoderRev) { Fail '-Encoder needs -EncoderMd5 <md5 of the release file> and -EncoderRev <its celv2 commit>' }
+    if (-not (Test-Path -LiteralPath $Encoder)) { Fail "-Encoder $Encoder not found" }
+    $encMd5 = (Get-FileHash -Algorithm MD5 -LiteralPath $Encoder).Hash.ToLowerInvariant()
+    if ($encMd5 -ne $EncoderMd5.ToLowerInvariant()) { Fail "-Encoder $Encoder has md5 $encMd5, not $EncoderMd5" }
+}
+# The VC++ runtime DLLs a /MD celv2enc imports (dumpbin /dependents; the api-ms-win-crt-* ones ship with Windows 10+), as CelV2's gui\package.ps1.
+$crtDlls = 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
 # FetchContent sources from an earlier configure of -Av2Tools (its _build\_deps) are used offline; without them CMake downloads.
 $deps = (Join-Path $Av2Tools '_build\_deps').Replace('\', '/')
 $haveDeps = @('cli11', 'spdlog', 'nlohmann_json' | Where-Object { Test-Path "$deps/$_-src" }).Count -eq 3
@@ -101,6 +114,7 @@ if ($Tools) {
     }
     cmake --build $cBld --target celv2enc --parallel $env:NUMBER_OF_PROCESSORS; Run 'celv2enc build'
     Copy-Item "$cBld\celv2enc.exe" $toolsOut -Force
+    foreach ($n in $crtDlls) { Remove-Item -LiteralPath (Join-Path $toolsOut $n) -ErrorAction SilentlyContinue }  # a /MT exe needs none
     Set-Content -Encoding ascii (Join-Path $toolsOut 'celv2enc.version.txt') "celv2 $rev"
 
     # 3. av2_mux: av2-tools ffbcb39 with the CelV2 GUI's own MP4 writer and the loop-restoration bounds fix.
@@ -123,6 +137,20 @@ if ($Tools) {
     Copy-Item "$aBld\apps\av2_mux\av2_mux.exe" $toolsOut -Force
     # UTF-8 argv for paths outside the code page, as the CelV2 GUI ships it.
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$cSrc\gui\utf8-manifest.ps1" -Exe (Join-Path $toolsOut 'av2_mux.exe'); Run 'utf8-manifest'
+}
+
+if ($Encoder) {
+    # The default redist version's x64 CRT folder of this Visual Studio, as CelV2's gui\package.ps1 picks it.
+    $verFile = "$vs\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt"
+    if (-not (Test-Path -LiteralPath $verFile)) { Fail "missing $verFile (the C++ redist component)" }
+    $redist = "$vs\VC\Redist\MSVC\$((Get-Content -LiteralPath $verFile -TotalCount 1).Trim())\x64"
+    $crtDir = Get-ChildItem -LiteralPath $redist -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+    if (-not $crtDir) { Fail "no Microsoft.VC*.CRT folder in $redist" }
+    Copy-Item -LiteralPath $Encoder (Join-Path $toolsOut 'celv2enc.exe') -Force
+    foreach ($n in $crtDlls) { Copy-Item -LiteralPath (Join-Path $crtDir $n) $toolsOut -Force }
+    # Only the file name of the source: this text ships in the zip, a full path would carry the builder's folder.
+    Set-Content -Encoding ascii (Join-Path $toolsOut 'celv2enc.version.txt') "celv2 $EncoderRev", "md5 $encMd5", "from $(Split-Path -Leaf $Encoder)"
+    Write-Host "build_aviutl2_plugin: celv2enc $encMd5 and $($crtDlls -join ', ') from $crtDir"
 }
 
 # The plugin, its tests and the stand-in host. No /Zi or /DEBUG: a PDB path would carry the builder's folder.
@@ -156,12 +184,14 @@ if ($Test) {
 }
 
 if ($Package) {
-    foreach ($f in 'celv2enc.exe', 'av2_mux.exe') { if (-not (Test-Path (Join-Path $toolsOut $f))) { Fail "missing $toolsOut\$f (run with -Tools)" } }
+    foreach ($f in 'celv2enc.exe', 'av2_mux.exe') { if (-not (Test-Path (Join-Path $toolsOut $f))) { Fail "missing $toolsOut\$f (run with -Encoder or -Tools)" } }
     $stage = Join-Path $root 'dist\stage'
     Fresh $stage
     New-Item -ItemType Directory "$stage\celv2" | Out-Null
     Copy-Item "$bin\celv2.auo2" $stage
     Copy-Item "$toolsOut\celv2enc.exe", "$toolsOut\celv2enc.version.txt", "$toolsOut\av2_mux.exe" "$stage\celv2"
+    # A /MD celv2enc (from -Encoder) has its runtime DLLs beside it; a /MT one (from -Tools) has none.
+    foreach ($n in $crtDlls) { if (Test-Path (Join-Path $toolsOut $n)) { Copy-Item (Join-Path $toolsOut $n) "$stage\celv2" } }
     Copy-Item "$root\README_ja.txt", "$root\LICENSE" $stage
     Copy-Item -Recurse "$root\third_party" "$stage\third_party"
     Remove-Item "$stage\third_party\aviutl2_sdk\*.h", "$stage\third_party\aviutl2_sdk\README.txt" -ErrorAction SilentlyContinue
