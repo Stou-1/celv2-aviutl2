@@ -2,7 +2,8 @@
 
 AviUtl ExEdit2（AviUtl2）のタイムラインを、[CelV2](https://github.com/Stou-1/celv2) で AV2 形式の MP4（映像と音声）に書き出す出力プラグインです。
 使い方は [aviutl2_plugin/README_ja.txt](aviutl2_plugin/README_ja.txt)（配布 zip にも入っているもの）を見てください。
-配布 zip はリリースのページにあります。同梱の celv2enc は CelV2 v0.3.0 です。
+配布 zip はリリースのページにあります。同梱の celv2enc は CelV2 v0.4.0 のリリースの exe（828ada6、PGO、md5 5a656c1bb88e2a608982e78c8e2b3a12）で、
+隣にその exe が使う VC++ ランタイムの DLL（MSVCP140、VCRUNTIME140、VCRUNTIME140_1）を置いています。
 
 ## ビルド
 
@@ -21,8 +22,7 @@ powershell -ExecutionPolicy Bypass -File build_aviutl2_plugin.ps1 [-Encoder <exe
   `av2_mux.exe` は前に `-Tools` で作ったものをそのまま使います。
 - `-Tools`：同梱する `celv2enc.exe` と `av2_mux.exe` を静的 CRT（/MT）で作り、`aviutl2_plugin\bin\celv2\` に置きます
   （この celv2enc は PGO なしの作り直しで、配布するのは `-Encoder` のリリースのものです）。
-  - `-Celv2Src`（`-Tools` では必須）：CelV2 の git の作業ツリー（その HEAD を使います）。配布 zip の celv2enc は
-    Stou-1/celv2 の v0.3.0 の clone から作りました（`celv2\celv2enc.version.txt` にその commit があります）。
+  - `-Celv2Src`（`-Tools` では必須）：CelV2 の git の作業ツリー（その HEAD を使います）。
   - `-AvmRoot`：AVM v1.0.0。`-Av2Tools`：av2-tools（ffbcb39 に `aviutl2_plugin\third_party\av2-tools` の 2 つの patch を当てます）。
   - NASM と LLVM（clang-cl）が要ります。
   - GPU の経路には Vulkan のヘッダと `slangc` が要ります（LunarG の Vulkan SDK。`VULKAN_SDK` か PATH で見つけます）。
