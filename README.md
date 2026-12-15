@@ -1,6 +1,6 @@
 # CelV2 AviUtl2 出力プラグイン
 
-AviUtl ExEdit2（AviUtl2）のタイムラインを、[CelV2](https://github.com/Stou-1/celv2) で AV2 形式の MP4（映像と音声）に書き出す出力プラグインです。
+AviUtl2（AviUtl ExEdit2）の AV2 出力プラグインです。タイムラインを、AV1 の後継として開発中のコーデック AV2 の MP4（映像と音声）に書き出します。エンコーダには、GPU（Vulkan）で動くオープンソースの AV2 エンコーダ [CelV2](https://github.com/Stou-1/celv2) を使います。
 使い方は [aviutl2_plugin/README_ja.txt](aviutl2_plugin/README_ja.txt)（配布 zip にも入っているもの）を見てください。
 配布 zip はリリースのページにあります。同梱の celv2enc は CelV2 v0.4.1 のリリースの exe（674714d、PGO、md5 785dfd952596033eb951f278ef74d8f4）で、
 隣にその exe が使う VC++ ランタイムの DLL（MSVCP140、VCRUNTIME140、VCRUNTIME140_1）を置いています。
